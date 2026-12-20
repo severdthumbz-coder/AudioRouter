@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  body{width:300px;font:13px Segoe UI,system-ui,sans-serif;background:#1e1e22;color:#eee;margin:0;padding:12px}
+  h1{font-size:14px;margin:0 0 8px} .row{margin:8px 0} button,select{width:100%;padding:6px;border-radius:6px;border:1px solid #444;background:#2b2b31;color:#eee}
+  button:hover{background:#38383f} .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:#c33}
+  .ok{background:#3c3} small{color:#999;display:block;margin-top:6px}
+</style></head>
+<body>
+  <h1>AudioRouter Companion</h1>
+  <div class="row"><span id="dot" class="dot"></span><span id="state">connecting...</span></div>
+  <div class="row"><button id="capture">Capture this tab for routing</button></div>
+  <div class="row"><select id="sink"><option value="">(system default device)</option></select></div>
+  <div class="row"><button id="release">Release this tab</button></div>
+  <small>Capturing silences the tab itself and replays it through the selected device. Pick the device here or in the Windows app. Set the token under Options.</small>
+  <div class="row"><button id="opts">Options</button></div>
+  <script src="popup.js"></script>
+</body></html>

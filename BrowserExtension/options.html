@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>AudioRouter Companion options</title>
+<style>
+  body{font:14px Segoe UI,system-ui,sans-serif;background:#1e1e22;color:#eee;max-width:560px;margin:24px auto;padding:0 16px}
+  input,button{padding:8px;border-radius:6px;border:1px solid #444;background:#2b2b31;color:#eee;width:100%;box-sizing:border-box;margin:4px 0 12px}
+  button{cursor:pointer;width:auto;padding:8px 16px} p,small{color:#aaa}
+</style></head>
+<body>
+  <h2>AudioRouter Companion</h2>
+  <p>Copy the <b>bridge token</b> and port from the Browser tab in AudioRouter.</p>
+  <label>Token</label><input id="token" autocomplete="off">
+  <label>Port</label><input id="port" type="number" value="47820">
+  <button id="save">Save &amp; connect</button> <span id="saved"></span>
+  <hr>
+  <p>To route a captured tab to a specific device, Chrome must reveal output device names to this extension. Press once and allow the microphone prompt (no audio is recorded):</p>
+  <button id="grant">Grant device names</button> <span id="granted"></span>
+  <script src="options.js"></script>
+</body></html>

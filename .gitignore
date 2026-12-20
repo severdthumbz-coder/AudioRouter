@@ -1,0 +1,7 @@
+bin/
+obj/
+publish/
+*.user
+config.json
+routing-restore.json
+crash.log

@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "AudioRouter Companion",
+  "version": "1.0.0",
+  "description": "Reports audible tabs to the AudioRouter Windows app, and lets it mute tabs or replay a captured tab through a chosen output device.",
+  "minimum_chrome_version": "116",
+  "permissions": ["tabs", "tabCapture", "offscreen", "storage", "activeTab", "alarms"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "AudioRouter", "default_popup": "popup.html" },
+  "options_page": "options.html"
+}

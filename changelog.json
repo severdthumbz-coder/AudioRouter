@@ -1,0 +1,87 @@
+// AudioRouter build history, shown on the About tab.
+//
+// HOW TO ADD A BUILD: copy the first object in "builds", put it at the top (newest first),
+// set "version" to match version.json (major.minor.patch.build) and list what changed.
+// A build can hold several "revisions" (edits made before the next build number).
+// Set "inferred": true on any build or revision whose details were reconstructed after the fact
+// rather than written down at the time. Comments and trailing commas are allowed in this file.
+{
+  "builds": [
+    {
+      "version": "1.0.0.2",
+      "date": "2026-12-20",
+      "title": "About tab and release workflow",
+      "inferred": false,
+      "revisions": [
+        {
+          "name": "Revision 1",
+          "summary": "About tab, changelog and one-step publishing",
+          "inferred": false,
+          "features": [
+            "New About tab: app version plus the history of features in every build and revision",
+            "Build history lives in changelog.json and is built into the exe",
+            "build.bat warns when the version being built has no changelog entry",
+            "publish-release.bat push: commits, pushes to GitHub, waits for CI, then publishes the release",
+            "CI now builds the AudioRouter project itself (it was building an empty solution)"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "1.0.0.1",
+      "date": "2026-12-20",
+      "title": "First build",
+      "inferred": false,
+      "revisions": [
+        {
+          "name": "Revision 4",
+          "summary": "Themes and version branding",
+          "inferred": true,
+          "features": [
+            "Dark, Light and System themes using the app icon's palette (navy, cyan, violet, coral), switchable from the status bar",
+            "Title bar and tray menu follow the chosen theme",
+            "Version number shown in the window title and the tray menu",
+            "Published exe is named with its version, e.g. \"AudioRouter v1.0.0.1.exe\""
+          ]
+        },
+        {
+          "name": "Revision 3",
+          "summary": "Fixes to audio sessions and the browser bridge",
+          "inferred": true,
+          "features": [
+            "Changes to audio session tracking and the browser bridge server (exact fixes were not recorded)",
+            "Project file updated so the app icon is embedded in the exe"
+          ]
+        },
+        {
+          "name": "Revision 2",
+          "summary": "App icon, build and release tooling",
+          "inferred": true,
+          "features": [
+            "AudioRouter app icon",
+            "build.bat / build.ps1: portable single-file build, zipped to the archives folder",
+            "version.json build numbering (build.bat bump)",
+            "GitHub Actions CI build",
+            "publish-release: publishes a GitHub Release only when CI is green"
+          ]
+        },
+        {
+          "name": "Revision 1",
+          "summary": "Initial feature set",
+          "inferred": true,
+          "features": [
+            "Devices: master mute, per-device volume and mute, live level meters, hot-plug, set Windows default output",
+            "Applications: every app with an audio session, with volume, mute, live meter and per-app output routing",
+            "Mirror / Multi-Out: play one device on several outputs at once, with a 20/50/100/200 ms buffer choice",
+            "Test sounds: built-in left/right/center chime or your own audio file, per device, app or group",
+            "App Profiles / Launch: start an app and route it (optionally to a multi-out group) automatically",
+            "Browser tabs: now-playing info from Windows, plus a companion extension for per-tab mute and routing",
+            "Restore on exit, crash or logoff, with a recovery journal if the app is killed",
+            "System tray icon with quick actions, close to tray, and a --tray start option",
+            "Portable: settings saved next to the exe, no admin rights needed"
+          ]
+        }
+      ]
+    }
+  ]
+}
