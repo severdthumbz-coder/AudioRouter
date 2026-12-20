@@ -8,11 +8,50 @@
 {
   "builds": [
     {
-      "version": "1.0.0.3",
+      "version": "1.0.0.4",
       "date": "2026-12-20",
-      "title": "Guided tour",
+      "title": "Surround, scenes, microphones and hotkeys",
       "inferred": false,
       "revisions": [
+        {
+          "name": "Revision 1",
+          "summary": "Seven new features plus multi-device surround",
+          "inferred": false,
+          "features": [
+            "Remembered app routes: pick a device for an app once and it moves there every time it starts",
+            "Scenes: save default devices, app routes and mirrors, then switch from the Scenes tab, the tray or a hotkey",
+            "Global hotkeys: mute, microphone mute, next output, next scene, show window (change them in Settings)",
+            "Microphones tab: volume, mute, level meters and default microphone (restored on exit)",
+            "Mirror delay per target device to line up wired and Bluetooth speakers",
+            "Left/right balance slider for every stereo device",
+            "Settings tab: start with Windows, close to tray, update check against GitHub Releases",
+            "Tray menu: switch output device and scene",
+            "Surround tab: build a surround system from several devices, with stereo upmix, per-speaker side, level and delay",
+            "Fix: the live-dot tooltip said green, but the dot is cyan",
+            "Fix: app name and version were missing from the title bar"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "1.0.0.3",
+      "date": "2026-12-20",
+      "title": "Guided tour and channel test",
+      "inferred": false,
+      "revisions": [
+        {
+          "name": "Revision 2",
+          "summary": "Speaker channel test",
+          "inferred": false,
+          "features": [
+            "New Channel test tab: test each speaker channel of any output device",
+            "Quick picks for Left, Right, Center (real center speaker, or both fronts on stereo) and All",
+            "Combine any mix of channels and play them together, or play them one by one with a live indicator",
+            "Reads the real speaker layout from Windows (stereo, 5.1, 7.1 and more); the subwoofer gets a 60 Hz tone",
+            "Chime, 440 Hz tone or pink noise, with a level slider and repeat-until-stopped",
+            "\"Channels...\" button on every device row opens the test for that device; new tour step and hint"
+          ]
+        },
         {
           "name": "Revision 1",
           "summary": "Guided tour, hints and legend (Onboarding kit)",

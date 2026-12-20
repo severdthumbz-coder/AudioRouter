@@ -131,6 +131,11 @@ public static class ThemeService
 
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
+    [StructLayout(LayoutKind.Sequential)] private struct WtaOptions { public uint Flags; public uint Mask; }
+    [DllImport("uxtheme.dll")] private static extern int SetWindowThemeAttribute(IntPtr hwnd, int attr, ref WtaOptions o, uint size);
+    private const int WTA_NONCLIENT = 1;
+    private const uint WTNCA_NODRAWCAPTION = 1, WTNCA_NODRAWICON = 2, WTNCA_NOSYSMENU = 4;
+
     public static void ApplyTitleBar(Window w)
     {
         var hwnd = new WindowInteropHelper(w).Handle;
@@ -141,5 +146,15 @@ public static class ThemeService
         DwmSetWindowAttribute(hwnd, 35, ref caption, sizeof(int));                    // caption colour (Win11)
         int text = IsDark ? 0xFFF0EA : 0x2E1B15;
         DwmSetWindowAttribute(hwnd, 36, ref text, sizeof(int));                       // caption text colour (Win11)
+
+        // WPF-UI's theme/backdrop code can switch off the native caption text and icon (WTNCA_NODRAWCAPTION);
+        // switch them back on so the title bar shows "AudioRouter v<version>".
+        try
+        {
+            var o = new WtaOptions { Flags = 0, Mask = WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON | WTNCA_NOSYSMENU };
+            SetWindowThemeAttribute(hwnd, WTA_NONCLIENT, ref o, (uint)Marshal.SizeOf<WtaOptions>());
+        }
+        catch { }
+        if (w.Title != Models.AppInfo.Title && w is Views.MainWindow) w.Title = Models.AppInfo.Title;
     }
 }

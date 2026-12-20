@@ -1,7 +1,8 @@
 # AudioRouter (portable, .NET 8 / WPF)
 
-Granular Windows audio control: master + per-device mute/volume, per-app output routing, multi-device mirroring,
-app launch profiles, test sounds, browser-tab control, and guaranteed restore on exit.
+Granular Windows audio control: master + per-device mute/volume/balance, microphones, per-app output routing
+(remembered per app), multi-device mirroring with per-device delay, multi-device surround, scenes, global hotkeys,
+app launch profiles, channel tests, browser-tab control, and guaranteed restore on exit.
 
 ## Build / publish (Windows 10/11, .NET 8 SDK)
 

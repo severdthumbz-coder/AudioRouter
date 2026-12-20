@@ -15,6 +15,8 @@ public sealed class MirrorSession : IDisposable
         public MMDevice Device = null!;
         public BufferedWaveProvider Buffer = null!;
         public WasapiOut Out = null!;
+        public int DelayMs;
+        public int DelayBytes;
     }
 
     private readonly DeviceService _devices;
@@ -22,16 +24,22 @@ public sealed class MirrorSession : IDisposable
     private WasapiLoopbackCapture? _capture;
     private volatile Output[] _outputs = Array.Empty<Output>();
     private int _bufferMs;
+    private int _bytesPerMs;
+    private int _blockAlign = 8;
+    private readonly byte[] _discard = new byte[64 * 1024];
 
     public string SourceId { get; private set; } = "";
+    public int BufferMs => _bufferMs;
     public IReadOnlyList<string> TargetIds => _outputs.Select(o => o.Id).ToList();
+    public IReadOnlyDictionary<string, int> Delays => _outputs.ToDictionary(o => o.Id, o => o.DelayMs);
 
     /// <summary>Raised (any thread) when capture or a target dies, e.g. the device was unplugged.</summary>
     public event Action<MirrorSession, string>? Faulted;
 
     public MirrorSession(DeviceService devices) => _devices = devices;
 
-    public void Start(string sourceId, IEnumerable<string> targetIds, int bufferMs)
+    /// <param name="delays">Optional extra delay per target id (ms, 0-500), e.g. to line up wired speakers with Bluetooth ones.</param>
+    public void Start(string sourceId, IEnumerable<string> targetIds, int bufferMs, IReadOnlyDictionary<string, int>? delays = null)
     {
         SourceId = sourceId;
         _bufferMs = Math.Clamp(bufferMs, 10, 500);
@@ -39,22 +47,26 @@ public sealed class MirrorSession : IDisposable
         _srcDevice = _devices.OpenDevice(sourceId);
         _capture = new WasapiLoopbackCapture(_srcDevice);
         var fmt = WaveFormat.CreateIeeeFloatWaveFormat(_capture.WaveFormat.SampleRate, _capture.WaveFormat.Channels);
+        _blockAlign = fmt.BlockAlign;
+        _bytesPerMs = Math.Max(1, fmt.AverageBytesPerSecond / 1000);
 
         var outs = new List<Output>();
         foreach (var tid in targetIds.Distinct().Where(t => t != sourceId))
         {
-            var o = new Output { Id = tid };
+            int delay = delays != null && delays.TryGetValue(tid, out var dm) ? Math.Clamp(dm, 0, 500) : 0;
+            var o = new Output { Id = tid, DelayMs = delay, DelayBytes = Align(delay * fmt.AverageBytesPerSecond / 1000) };
             try
             {
                 o.Device = _devices.OpenDevice(tid);
                 o.Buffer = new BufferedWaveProvider(fmt)
                 {
-                    BufferDuration = TimeSpan.FromMilliseconds(Math.Max(300, _bufferMs * 6)),
+                    BufferDuration = TimeSpan.FromMilliseconds(Math.Max(300, _bufferMs * 6) + delay * 2),
                     DiscardOnBufferOverflow = true,
                     ReadFully = true               // underrun => silence instead of stopping
                 };
                 o.Out = new WasapiOut(o.Device, AudioClientShareMode.Shared, true, _bufferMs);
                 o.Out.Init(OutputChain.ForDevice(o.Buffer.ToSampleProvider(), o.Device));
+                if (o.DelayBytes > 0) o.Buffer.AddSamples(new byte[o.DelayBytes], 0, o.DelayBytes);   // the delay = silence queued up front
                 var captured = o;
                 o.Out.PlaybackStopped += (_, e) =>
                 {
@@ -84,16 +96,32 @@ public sealed class MirrorSession : IDisposable
     private void OnData(object? sender, WaveInEventArgs e)
     {
         var outs = _outputs;
-        double cap = _bufferMs * 3 + 30;
         foreach (var o in outs)
         {
             try
             {
                 o.Buffer.AddSamples(e.Buffer, 0, e.BytesRecorded);
-                // Keep latency bounded: if a target's clock runs slower, drop the backlog instead of drifting.
-                if (o.Buffer.BufferedDuration.TotalMilliseconds > cap) o.Buffer.ClearBuffer();
+                // Keep latency bounded: if a target's clock runs slower, drop the backlog (but keep its delay)
+                // instead of drifting further and further behind.
+                int target = o.DelayBytes + _bufferMs * _bytesPerMs;
+                int cap = target + (_bufferMs * 2 + 30) * _bytesPerMs;
+                int buffered = o.Buffer.BufferedBytes;
+                if (buffered > cap) Discard(o.Buffer, Align(buffered - target));
             }
             catch { }
+        }
+    }
+
+    private int Align(int bytes) => bytes - bytes % _blockAlign;
+
+    /// <summary>Drops the oldest bytes. Never asks for more than is buffered, so ReadFully's silence padding doesn't matter.</summary>
+    private void Discard(BufferedWaveProvider b, int bytes)
+    {
+        while (bytes > 0)
+        {
+            int n = b.Read(_discard, 0, Math.Min(bytes, _discard.Length));
+            if (n <= 0) break;
+            bytes -= n;
         }
     }
 
@@ -133,7 +161,14 @@ public sealed class MirrorManager : IDisposable
     public bool IsRunning(string sourceId) => _sessions.ContainsKey(sourceId);
     public IEnumerable<string> Sources => _sessions.Keys.ToList();
 
-    public void StartOrUpdate(string sourceId, IEnumerable<string> targets, int bufferMs)
+    /// <summary>Running mirrors (for scenes): source, targets, buffer and per-target delays.</summary>
+    public IReadOnlyList<(string Source, IReadOnlyList<string> Targets, int BufferMs, IReadOnlyDictionary<string, int> Delays)> Snapshot() =>
+        _sessions.Values.Select(s => (s.SourceId, s.TargetIds, s.BufferMs, s.Delays)).ToList();
+
+    public IReadOnlyDictionary<string, int>? DelaysFor(string sourceId) =>
+        _sessions.TryGetValue(sourceId, out var s) ? s.Delays : null;
+
+    public void StartOrUpdate(string sourceId, IEnumerable<string> targets, int bufferMs, IReadOnlyDictionary<string, int>? delays = null)
     {
         Stop(sourceId);
 
@@ -151,7 +186,7 @@ public sealed class MirrorManager : IDisposable
         s.Faulted += (_, msg) => Status?.Invoke(msg);
         try
         {
-            s.Start(sourceId, list, bufferMs);
+            s.Start(sourceId, list, bufferMs, delays);
             _sessions[sourceId] = s;
             Status?.Invoke($"Mirroring to {s.TargetIds.Count} device(s), {bufferMs} ms buffer.");
         }
@@ -183,8 +218,9 @@ public sealed class MirrorManager : IDisposable
             var alive = s.TargetIds.Where(activeIds.Contains).ToList();
             if (alive.Count != s.TargetIds.Count)
             {
+                var delays = s.Delays;
                 Stop(src);
-                if (alive.Count > 0) StartOrUpdate(src, alive, bufferMs);
+                if (alive.Count > 0) StartOrUpdate(src, alive, bufferMs, delays);
                 else Status?.Invoke("All mirror targets were removed; mirroring stopped.");
             }
         }

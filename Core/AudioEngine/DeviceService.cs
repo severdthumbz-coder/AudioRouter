@@ -12,6 +12,7 @@ public sealed class DeviceService : IMMNotificationClient, IDisposable
     private readonly MMDeviceEnumerator _enumerator = new();
     private readonly object _gate = new();
     private Dictionary<string, MMDevice> _devices = new();
+    private Dictionary<string, MMDevice> _inputs = new();
     private bool _disposed;
 
     /// <summary>Raised (any thread) when a device is added/removed/changes state or the default changes.</summary>
@@ -44,9 +45,30 @@ public sealed class DeviceService : IMMNotificationClient, IDisposable
 
     public IReadOnlyList<MMDevice> Devices { get { lock (_gate) return _devices.Values.ToList(); } }
 
+    /// <summary>Re-reads the active capture endpoints (microphones, line-in, virtual cable outputs).</summary>
+    public IReadOnlyList<MMDevice> RefreshInputs()
+    {
+        lock (_gate)
+        {
+            var next = new Dictionary<string, MMDevice>();
+            foreach (var d in _enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
+            {
+                if (_inputs.TryGetValue(d.ID, out var existing)) { next[d.ID] = existing; d.Dispose(); }
+                else next[d.ID] = d;
+            }
+            foreach (var kv in _inputs)
+                if (!next.ContainsKey(kv.Key)) { try { kv.Value.Dispose(); } catch { } }
+            _inputs = next;
+            return next.Values.ToList();
+        }
+    }
+
+    public IReadOnlyList<MMDevice> Inputs { get { lock (_gate) return _inputs.Values.ToList(); } }
+
+    /// <summary>A render or capture endpoint we already hold.</summary>
     public MMDevice? Get(string id)
     {
-        lock (_gate) return _devices.TryGetValue(id, out var d) ? d : null;
+        lock (_gate) return _devices.TryGetValue(id, out var d) ? d : _inputs.TryGetValue(id, out var i) ? i : null;
     }
 
     /// <summary>A fresh MMDevice the caller owns and must dispose (used by playback / capture).</summary>
@@ -55,6 +77,16 @@ public sealed class DeviceService : IMMNotificationClient, IDisposable
     public static string NameOf(MMDevice d)
     {
         try { return d.FriendlyName; } catch { return d.ID; }
+    }
+
+    public string GetDefaultInputId(Role role = Role.Communications)
+    {
+        try
+        {
+            using var d = _enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, role);
+            return d.ID;
+        }
+        catch { return ""; }
     }
 
     public string GetDefaultId(Role role = Role.Multimedia)
@@ -93,6 +125,38 @@ public sealed class DeviceService : IMMNotificationClient, IDisposable
         catch { }
     }
 
+    /// <summary>Left/right balance -100..100 from the first two channel levels; null for mono devices.</summary>
+    public double? ReadBalance(MMDevice d)
+    {
+        try
+        {
+            var ch = d.AudioEndpointVolume.Channels;
+            if (ch.Count < 2) return null;
+            float l = ch[0].VolumeLevelScalar, r = ch[1].VolumeLevelScalar;
+            if (Math.Abs(l - r) < 0.0005f || Math.Max(l, r) <= 0) return 0;
+            return Math.Round(l < r ? (1 - l / r) * 100 : -(1 - r / l) * 100);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Sets the balance by scaling the quieter of the two front channels; the louder one keeps the current level.</summary>
+    public void SetBalance(string id, double balance)
+    {
+        try
+        {
+            if (Get(id) is not { } d) return;
+            var v = d.AudioEndpointVolume;
+            var ch = v.Channels;
+            if (ch.Count < 2) return;
+            float m = Math.Max(ch[0].VolumeLevelScalar, ch[1].VolumeLevelScalar);
+            if (m <= 0) m = v.MasterVolumeLevelScalar;
+            float b = (float)Math.Clamp(balance / 100.0, -1, 1);
+            ch[0].VolumeLevelScalar = m * (b > 0 ? 1 - b : 1);
+            ch[1].VolumeLevelScalar = m * (b < 0 ? 1 + b : 1);
+        }
+        catch { }
+    }
+
     public double ReadPeak(MMDevice d)
     {
         try { return d.AudioMeterInformation.MasterPeakValue; } catch { return 0; }
@@ -127,7 +191,7 @@ public sealed class DeviceService : IMMNotificationClient, IDisposable
     public void OnDeviceRemoved(string deviceId) => DevicesChanged?.Invoke();
     public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
     {
-        if (flow == DataFlow.Render) DevicesChanged?.Invoke();
+        DevicesChanged?.Invoke();
     }
     public void OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key) { /* very chatty; ignored */ }
 
@@ -138,8 +202,9 @@ public sealed class DeviceService : IMMNotificationClient, IDisposable
         try { _enumerator.UnregisterEndpointNotificationCallback(this); } catch { }
         lock (_gate)
         {
-            foreach (var d in _devices.Values) { try { d.Dispose(); } catch { } }
+            foreach (var d in _devices.Values.Concat(_inputs.Values)) { try { d.Dispose(); } catch { } }
             _devices.Clear();
+            _inputs.Clear();
         }
         _enumerator.Dispose();
     }

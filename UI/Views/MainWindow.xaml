@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:ob="clr-namespace:OnboardingKit"
+        xmlns:local="clr-namespace:AudioRouter.UI"
         Title="AudioRouter" Icon="pack://application:,,,/Assets/AudioRouter.ico" Width="1120" Height="740" MinWidth="900" MinHeight="520"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource ApplicationBackgroundBrush}"
@@ -11,6 +12,8 @@
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="B2V" />
+        <ob:OnbBoolToVisibilityConverter x:Key="InvB2V" />
+        <local:NullToVisibilityConverter x:Key="NullToVis" />
 
         <Style x:Key="Card" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
@@ -65,7 +68,7 @@
 
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
                         <StackPanel Orientation="Horizontal">
-                            <Ellipse Style="{StaticResource LiveDot}" ToolTip="Green = producing sound right now" />
+                            <Ellipse Style="{StaticResource LiveDot}" ToolTip="Lit = producing sound right now" />
                             <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                         <TextBlock Style="{StaticResource Dim}" TextTrimming="CharacterEllipsis">
@@ -131,7 +134,7 @@
 
         <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedTab, Mode=TwoWay}">
 
-            <!-- 1. DEVICES -->
+            <!-- 0. DEVICES (tab index; keep MainViewModel.Tab* in sync) -->
             <TabItem>
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">
@@ -162,12 +165,24 @@
                                                 <TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" Text="{Binding Volume, StringFormat={}{0:0}%}" />
                                                 <Slider Minimum="0" Maximum="100" Value="{Binding Volume, Mode=TwoWay}" />
                                             </DockPanel>
+                                            <DockPanel Margin="0,2,0,0" Visibility="{Binding HasBalance, Converter={StaticResource B2V}}"
+                                                       ToolTip="Left / right balance (double-click to center)">
+                                                <TextBlock DockPanel.Dock="Left" Text="L" Style="{StaticResource Dim}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                                <TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" Style="{StaticResource Dim}" VerticalAlignment="Center"
+                                                           Text="{Binding Balance, StringFormat={}{0:+0;-0;0}}" />
+                                                <TextBlock DockPanel.Dock="Right" Text="R" Style="{StaticResource Dim}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                                <Slider Minimum="-100" Maximum="100" Value="{Binding Balance, Mode=TwoWay}" MouseDoubleClick="OnBalanceDoubleClick"
+                                                        IsSnapToTickEnabled="True" TickFrequency="5" />
+                                            </DockPanel>
                                         </StackPanel>
                                         <ToggleButton Grid.Column="2" Content="Mute" IsChecked="{Binding IsMuted, Mode=TwoWay}" Margin="0,0,8,0" VerticalAlignment="Center" />
                                         <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                                             <Button Content="Test"
                                                     Command="{Binding DataContext.TestDeviceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding}" Margin="0,0,6,0" />
+                                            <Button Content="Channels..." Margin="0,0,6,0"
+                                                    Command="{Binding DataContext.ChannelTestFromDeviceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}" ToolTip="Test this device's speakers one channel at a time" />
                                             <Button Content="Set default"
                                                     Command="{Binding DataContext.SetDefaultCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding}" />
@@ -180,15 +195,91 @@
                 </ScrollViewer>
             </TabItem>
 
-            <!-- 2. APPLICATIONS -->
+            <!-- 1. MICROPHONES -->
             <TabItem>
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="Applications" />
+                        <TextBlock Text="Microphones" />
+                        <ob:HintMarker Margin="6,0,0,0" Hint="Every recording device. Set default changes the Windows default microphone (put back by Reset and on exit); mute and volume are kept." />
+                    </StackPanel>
+                </TabItem.Header>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,10,6,0">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                   Text="Level meters only run while this tab is open, because Windows reports a microphone's level only while something records from it (Windows may show its microphone-in-use icon meanwhile)." />
+                        <TextBlock Text="No microphones found." Style="{StaticResource Dim}" Margin="0,4,0,0">
+                            <TextBlock.Visibility>
+                                <Binding Path="HasInputs" Converter="{StaticResource InvB2V}" ConverterParameter="Invert" />
+                            </TextBlock.Visibility>
+                        </TextBlock>
+                        <ItemsControl ItemsSource="{Binding InputList}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource Card}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" MinWidth="200" />
+                                                <ColumnDefinition Width="320" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="Windows default microphone" Style="{StaticResource Dim}"
+                                                           Visibility="{Binding IsDefault, Converter={StaticResource B2V}}" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center">
+                                                <ProgressBar Style="{StaticResource Meter}" Value="{Binding Peak, Mode=OneWay}" />
+                                                <DockPanel Margin="0,4,0,0">
+                                                    <TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" Text="{Binding Volume, StringFormat={}{0:0}%}" />
+                                                    <Slider Minimum="0" Maximum="100" Value="{Binding Volume, Mode=TwoWay}" />
+                                                </DockPanel>
+                                            </StackPanel>
+                                            <ToggleButton Grid.Column="2" Content="Mute" IsChecked="{Binding IsMuted, Mode=TwoWay}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                            <Button Grid.Column="3" Content="Set default" VerticalAlignment="Center"
+                                                    Command="{Binding DataContext.SetDefaultInputCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 2. APPS -->
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Apps" />
                         <ob:HintMarker Margin="6,0,0,0" Hint="One row per app with an audio session. A route set here is undone by Reset all to default and on exit." />
                     </StackPanel>
                 </TabItem.Header>
                 <DockPanel Margin="0,10,0,0">
+                    <Border DockPanel.Dock="Top" Style="{StaticResource Card}">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <CheckBox Content="Remember each app's device and move it there every time it starts" IsChecked="{Binding RememberRoutes, Mode=TwoWay}" />
+                                <ob:HintMarker Margin="8,0,0,0" Hint="Works while AudioRouter is running (start it with Windows in Settings). Choosing System default for an app forgets it." />
+                            </StackPanel>
+                            <ItemsControl ItemsSource="{Binding RememberedRoutes}" Margin="24,6,0,0"
+                                          Visibility="{Binding HasRememberedRoutes, Converter={StaticResource B2V}}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,2">
+                                            <Button DockPanel.Dock="Right" Content="Forget" Padding="8,2"
+                                                    Command="{Binding DataContext.ForgetRouteCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}" />
+                                            <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                <Run Text="{Binding AppName, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="  always plays on  " Foreground="{DynamicResource TextFillColorSecondaryBrush}" /><Run Text="{Binding DeviceName, Mode=OneWay}" />
+                                            </TextBlock>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
                     <TextBlock DockPanel.Dock="Top" Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,0,0,8"
                                Text="Every app with an audio session. The meter lights up when it is really making sound. Pick a target device to route the app there (some apps need to pause/resume their audio before the move takes effect)." />
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
@@ -201,7 +292,7 @@
             <TabItem>
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="Mirror / Multi-Out" />
+                        <TextBlock Text="Mirror" />
                         <ob:HintMarker Margin="6,0,0,0" Hint="Plays everything on one device on extra devices too. Mirroring works per device, so to mirror a single app, route it to a spare device first." />
                     </StackPanel>
                 </TabItem.Header>
@@ -215,17 +306,27 @@
                                 </StackPanel>
                                 <ComboBox ItemsSource="{Binding DeviceList}" DisplayMemberPath="Name" SelectedItem="{Binding MirrorSource, Mode=TwoWay}" Margin="0,6,0,12" />
 
-                                <TextBlock Text="Also play on" FontWeight="SemiBold" />
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="Also play on" FontWeight="SemiBold" />
+                                    <ob:HintMarker Margin="8,0,0,0" Hint="Bluetooth speakers usually lag 100-250 ms. Give the faster (wired) devices a delay until everything is in sync; it applies while the mirror runs." />
+                                </StackPanel>
                                 <ItemsControl ItemsSource="{Binding DeviceList}" Margin="0,6,0,12">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <Grid Margin="0,2">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="160" />
+                                                    <ColumnDefinition Width="56" />
                                                     <ColumnDefinition Width="140" />
                                                 </Grid.ColumnDefinitions>
                                                 <CheckBox Content="{Binding Name}" IsChecked="{Binding IsMirrorTarget, Mode=TwoWay}" />
-                                                <ProgressBar Grid.Column="1" Style="{StaticResource Meter}" Value="{Binding Peak, Mode=OneWay}" />
+                                                <TextBlock Grid.Column="1" Text="Delay" Style="{StaticResource Dim}" VerticalAlignment="Center" Margin="8,0,6,0" />
+                                                <Slider Grid.Column="2" Minimum="0" Maximum="500" Value="{Binding MirrorDelayMs, Mode=TwoWay}" VerticalAlignment="Center"
+                                                        IsSnapToTickEnabled="True" TickFrequency="5" ToolTip="Holds this device back so it lines up with slower ones (e.g. Bluetooth)" />
+                                                <TextBlock Grid.Column="3" Text="{Binding MirrorDelayMs, StringFormat={}{0} ms}" Style="{StaticResource Dim}" VerticalAlignment="Center" Margin="6,0,8,0" />
+                                                <ProgressBar Grid.Column="4" Style="{StaticResource Meter}" Value="{Binding Peak, Mode=OneWay}" VerticalAlignment="Center" />
                                             </Grid>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
@@ -253,11 +354,183 @@
                 </ScrollViewer>
             </TabItem>
 
-            <!-- 4. LAUNCHER -->
+            <!-- 4. SURROUND -->
             <TabItem>
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="App Profiles / Launch" />
+                        <TextBlock Text="Surround" />
+                        <ob:HintMarker Margin="6,0,0,0" Hint="Turn several separate speakers and headsets into one surround system. The source keeps playing normally, so it is usually your front pair." />
+                    </StackPanel>
+                </TabItem.Header>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,10,6,0">
+                    <StackPanel>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Source (the device whose sound is spread out)" FontWeight="SemiBold" />
+                                <ComboBox ItemsSource="{Binding DeviceList}" DisplayMemberPath="Name" SelectedItem="{Binding SurroundSource, Mode=TwoWay}" Margin="0,6,0,4" />
+                                <TextBlock Style="{StaticResource Dim}" Text="{Binding SurroundSourceInfo}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                <StackPanel Orientation="Horizontal">
+                                    <CheckBox Content="Create surround from stereo (upmix)" IsChecked="{Binding SurroundUpmix, Mode=TwoWay}" VerticalAlignment="Center" />
+                                    <ob:HintMarker Margin="8,0,24,0" Hint="Center gets what's common to left and right, the subwoofer gets the bass, and rear/side get the difference between left and right: the room and ambience of the mix." />
+                                    <TextBlock Text="Buffer:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <ComboBox ItemsSource="{Binding BufferOptions}" SelectedItem="{Binding SurroundBuffer, Mode=TwoWay}" Width="80" />
+                                    <TextBlock Text="ms" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                    <TextBlock Text="Speakers" FontWeight="SemiBold" />
+                                    <ob:HintMarker Margin="8,0,0,0" Hint="Pick a device and which of its sides plays each position. Use Delay to line up slower devices (Bluetooth adds 100-250 ms) and Level to balance them." />
+                                </StackPanel>
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="120" /><ColumnDefinition Width="*" /><ColumnDefinition Width="100" />
+                                        <ColumnDefinition Width="170" /><ColumnDefinition Width="190" /><ColumnDefinition Width="64" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Position" Style="{StaticResource Dim}" />
+                                    <TextBlock Grid.Column="1" Text="Played by" Style="{StaticResource Dim}" />
+                                    <TextBlock Grid.Column="2" Text="Side" Style="{StaticResource Dim}" Margin="8,0,0,0" />
+                                    <TextBlock Grid.Column="3" Text="Level" Style="{StaticResource Dim}" Margin="12,0,0,0" />
+                                    <TextBlock Grid.Column="4" Text="Delay" Style="{StaticResource Dim}" Margin="12,0,0,0" />
+                                </Grid>
+                                <ItemsControl ItemsSource="{Binding SurroundAssignments}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,3">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="120" /><ColumnDefinition Width="*" /><ColumnDefinition Width="100" />
+                                                    <ColumnDefinition Width="170" /><ColumnDefinition Width="190" /><ColumnDefinition Width="64" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding PositionName}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                <ComboBox Grid.Column="1" VerticalAlignment="Center"
+                                                          ItemsSource="{Binding DataContext.SurroundChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                          DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding DeviceId, Mode=TwoWay}" />
+                                                <ComboBox Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                          ItemsSource="{Binding DataContext.SurroundSides, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                          SelectedItem="{Binding Side, Mode=TwoWay}" />
+                                                <DockPanel Grid.Column="3" Margin="12,0,0,0" VerticalAlignment="Center">
+                                                    <TextBlock DockPanel.Dock="Right" Width="40" TextAlignment="Right" Style="{StaticResource Dim}" Text="{Binding GainPercent, StringFormat={}{0}%}" />
+                                                    <Slider Minimum="0" Maximum="150" Value="{Binding GainPercent, Mode=TwoWay}" IsSnapToTickEnabled="True" TickFrequency="5" />
+                                                </DockPanel>
+                                                <DockPanel Grid.Column="4" Margin="12,0,0,0" VerticalAlignment="Center">
+                                                    <TextBlock DockPanel.Dock="Right" Width="52" TextAlignment="Right" Style="{StaticResource Dim}" Text="{Binding DelayMs, StringFormat={}{0} ms}" />
+                                                    <Slider Minimum="0" Maximum="500" Value="{Binding DelayMs, Mode=TwoWay}" IsSnapToTickEnabled="True" TickFrequency="5" />
+                                                </DockPanel>
+                                                <Button Grid.Column="5" Content="Test" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                        Command="{Binding DataContext.TestSurroundPositionCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}" ToolTip="Play a chime on this position's device and side" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                    <Button Content="Start / update surround" Command="{Binding StartSurroundCommand}" Margin="0,0,8,0" />
+                                    <Button Content="Stop" Command="{Binding StopSurroundCommand}" IsEnabled="{Binding IsSurroundRunning}" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding SurroundStatus}" TextWrapping="Wrap" Margin="0,10,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap"
+                                   Text="Example: source = your TV or PC speakers (they play the fronts), Rear left / Rear right = a Bluetooth speaker's left and right, Subwoofer = a second speaker set to Both. Leave positions the source already plays on Not used. For real 5.1 / 7.1 from games and movies, set the source device to 5.1 or 7.1 in Windows Sound settings (Configure speakers) or use a virtual surround cable as the source. Changes apply when you press Start / update." />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 5. CHANNEL TEST -->
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Channel test" />
+                        <ob:HintMarker Margin="6,0,0,0" Hint="Check each speaker on its own, or several together. If the wrong speaker plays, the device's speaker setup in Windows Sound settings is wrong." />
+                    </StackPanel>
+                </TabItem.Header>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,10,6,0">
+                    <StackPanel>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Device" FontWeight="SemiBold" />
+                                <ComboBox ItemsSource="{Binding DeviceList}" DisplayMemberPath="Name" SelectedItem="{Binding ChannelTestDevice, Mode=TwoWay}" Margin="0,6,0,4" />
+                                <TextBlock Style="{StaticResource Dim}" Text="{Binding ChannelLayoutText}" TextWrapping="Wrap" Margin="0,0,0,12" />
+
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                    <TextBlock Text="Channels" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <ob:HintMarker Margin="8,0,0,0" Hint="Tick any mix of channels to combine them. The subwoofer (LFE) always gets a low 60 Hz tone, because subwoofers don't play higher notes." />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <TextBlock Text="Quick pick:" Style="{StaticResource Dim}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <Button Content="Left" Command="{Binding ChannelPresetCommand}" CommandParameter="Left" Margin="0,0,6,0" />
+                                    <Button Content="Right" Command="{Binding ChannelPresetCommand}" CommandParameter="Right" Margin="0,0,6,0" />
+                                    <Button Content="Center" Command="{Binding ChannelPresetCommand}" CommandParameter="Center" Margin="0,0,6,0"
+                                            ToolTip="The center speaker, or both front speakers on a stereo device" />
+                                    <Button Content="All" Command="{Binding ChannelPresetCommand}" CommandParameter="All" Margin="0,0,6,0" />
+                                    <Button Content="None" Command="{Binding ChannelPresetCommand}" CommandParameter="None" />
+                                </StackPanel>
+
+                                <ItemsControl ItemsSource="{Binding TestChannels}" Margin="0,0,0,12">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6"
+                                                    Padding="10,6" Margin="0,0,8,8" MinWidth="150">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Ellipse Width="9" Height="9" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                        <Ellipse.Style>
+                                                            <Style TargetType="Ellipse">
+                                                                <Setter Property="Fill" Value="{DynamicResource AR.DotOff}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                                        <Setter Property="Fill" Value="{DynamicResource AR.LiveBrush}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Ellipse.Style>
+                                                    </Ellipse>
+                                                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center">
+                                                        <TextBlock>
+                                                            <Run Text="{Binding Name, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding Short, Mode=OneWay}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                        </TextBlock>
+                                                    </CheckBox>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                    <TextBlock Text="Sound:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <ComboBox ItemsSource="{Binding SignalOptions}" SelectedIndex="{Binding SelectedSignal, Mode=TwoWay}" Width="140" Margin="0,0,16,0" />
+                                    <TextBlock Text="Level:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <Slider Minimum="5" Maximum="100" Value="{Binding ChannelLevel, Mode=TwoWay}" Width="160" VerticalAlignment="Center" />
+                                    <TextBlock Width="40" TextAlignment="Right" VerticalAlignment="Center" Text="{Binding ChannelLevel, StringFormat={}{0:0}%}" Margin="0,0,16,0" />
+                                    <CheckBox Content="Repeat until stopped" IsChecked="{Binding ChannelRepeat, Mode=TwoWay}" VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="Play together" Command="{Binding PlayChannelsTogetherCommand}" Margin="0,0,8,0"
+                                            ToolTip="All ticked channels at the same time (combined)" />
+                                    <Button Content="Play one by one" Command="{Binding PlayChannelsInTurnCommand}" Margin="0,0,8,0"
+                                            ToolTip="Each ticked channel in turn, about a second each" />
+                                    <Button Content="Stop" Command="{Binding StopTestCommand}" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding ChannelStatus}" Margin="0,10,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap"
+                                   Text="Play one by one is the quickest way to check speaker placement: the lit dot shows which channel should be sounding. Level is relative to the device's own volume. Windows decides how many channels a device has (Sound settings, Configure speakers)." />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 6. PROFILES -->
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Profiles" />
                         <ob:HintMarker Margin="6,0,0,0" Hint="Saved apps with their output devices. Routing is applied only when the app is started from here with Launch." />
                     </StackPanel>
                 </TabItem.Header>
@@ -345,11 +618,88 @@
                 </Grid>
             </TabItem>
 
-            <!-- 5. BROWSER -->
+            <!-- 7. SCENES -->
             <TabItem>
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="Browser tabs" />
+                        <TextBlock Text="Scenes" />
+                        <ob:HintMarker Margin="6,0,0,0" Hint="A scene saves the default output and microphone, every app's device and the running mirrors. Switch here, from the tray menu, or with the Next scene hotkey." />
+                    </StackPanel>
+                </TabItem.Header>
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="300" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <DockPanel Margin="0,0,12,0">
+                        <Border DockPanel.Dock="Bottom" Style="{StaticResource Card}" Margin="0,8,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Save the current setup" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                <TextBox Text="{Binding NewSceneName, UpdateSourceTrigger=PropertyChanged}" ToolTip="Scene name, e.g. Gaming or Movie night" />
+                                <Button Content="Save as new scene" Command="{Binding SaveSceneCommand}" Margin="0,8,0,0" HorizontalAlignment="Left" />
+                            </StackPanel>
+                        </Border>
+                        <ListBox ItemsSource="{Binding Scenes}" SelectedItem="{Binding SelectedScene, Mode=TwoWay}">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,2">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                            <Border BorderBrush="{DynamicResource AR.MeterBrush}" BorderThickness="1" CornerRadius="4" Padding="6,0" Margin="8,0,0,0"
+                                                    Visibility="{Binding IsActive, Converter={StaticResource B2V}}">
+                                                <TextBlock Text="active" FontSize="11" Foreground="{DynamicResource AR.MeterBrush}" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Summary}" Style="{StaticResource Dim}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                    <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap" Text="Set things up the way you like (default devices, app devices on the Apps tab, mirrors), then save it as a scene on the left. Select a scene to apply, rename, update or delete it.">
+                                    <TextBlock.Visibility>
+                                        <Binding Path="SelectedScene" Converter="{StaticResource NullToVis}" ConverterParameter="Null" />
+                                    </TextBlock.Visibility>
+                                </TextBlock>
+                                <StackPanel>
+                                    <StackPanel.Visibility>
+                                        <Binding Path="SelectedScene" Converter="{StaticResource NullToVis}" />
+                                    </StackPanel.Visibility>
+                                    <TextBlock Text="Name" Margin="0,0,0,2" />
+                                    <TextBox Text="{Binding SelectedScene.Name, UpdateSourceTrigger=PropertyChanged}" />
+                                    <TextBlock Text="{Binding SelectedScene.Summary}" Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                                    <ItemsControl ItemsSource="{Binding SelectedScene.Routes}" Margin="0,8,0,0">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Margin="0,1" TextTrimming="CharacterEllipsis">
+                                                    <Run Text="{Binding AppName, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="  on  " Foreground="{DynamicResource TextFillColorSecondaryBrush}" /><Run Text="{Binding DeviceName, Mode=OneWay}" />
+                                                </TextBlock>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                                        <Button Content="Apply" Command="{Binding ApplySceneCommand}" Margin="0,0,8,0" />
+                                        <Button Content="Update from current setup" Command="{Binding UpdateSceneCommand}" Margin="0,0,8,0" />
+                                        <Button Content="Delete" Command="{Binding DeleteSceneCommand}"
+                                                Foreground="{DynamicResource AR.Orange}" BorderBrush="{DynamicResource AR.Orange}" />
+                                    </StackPanel>
+                                    <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,12,0,0"
+                                               Text="Applying a scene replaces the remembered app devices with the scene's, moves running apps, and restarts mirrors. Reset all to default and Exit &amp; restore still put Windows back the way it was." />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+
+            <!-- 8. BROWSER -->
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Browser" />
                         <ob:HintMarker Margin="6,0,0,0" Hint="Windows shows browsers per process, not per tab. Per-tab control needs the companion extension and its token." />
                     </StackPanel>
                 </TabItem.Header>
@@ -429,7 +779,73 @@
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
-            <!-- 6. ABOUT (build history comes from changelog.json, embedded at build time) -->
+            <!-- 9. SETTINGS -->
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Settings" />
+                        <ob:HintMarker Margin="6,0,0,0" Hint="Startup, updates, global hotkeys and the onboarding helpers. Everything saves to config.json next to the exe." />
+                    </StackPanel>
+                </TabItem.Header>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,10,6,0">
+                    <StackPanel>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="General" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                <CheckBox Content="Start with Windows (hidden in the tray)" IsChecked="{Binding StartWithWindows, Mode=TwoWay}" Margin="0,2" />
+                                <CheckBox Content="Closing the window keeps AudioRouter running in the tray" IsChecked="{Binding CloseToTray, Mode=TwoWay}" Margin="0,2" />
+                                <CheckBox Content="Check GitHub for a newer version when AudioRouter starts" IsChecked="{Binding CheckForUpdates, Mode=TwoWay}" Margin="0,2" />
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <Button Content="Check for updates now" Command="{Binding CheckUpdatesCommand}" Margin="0,0,8,0" />
+                                    <Button Content="Open download page" Command="{Binding OpenUpdateCommand}"
+                                            Visibility="{Binding UpdateAvailable, Converter={StaticResource B2V}}" />
+                                    <TextBlock Text="{Binding UpdateStatus}" VerticalAlignment="Center" Margin="8,0,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                    <TextBlock Text="Global hotkeys" FontWeight="SemiBold" />
+                                    <ob:HintMarker Margin="8,0,0,0" Hint="Click a box and press the keys you want (Ctrl, Alt or Win plus a key). Backspace clears it. Press Apply to use them." />
+                                </StackPanel>
+                                <CheckBox Content="Use hotkeys (they work everywhere, even with AudioRouter in the tray)" IsChecked="{Binding HotkeysEnabled, Mode=TwoWay}" Margin="0,0,0,8" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="220" /><ColumnDefinition Width="200" /></Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0" Text="Mute / unmute sound" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Row="1" Text="Mute / unmute microphone" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Row="2" Text="Next output device" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Row="3" Text="Next scene" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Row="4" Text="Show AudioRouter" VerticalAlignment="Center" />
+                                    <local:HotkeyBox Grid.Row="0" Grid.Column="1" Margin="0,3" Text="{Binding HotkeyMute, Mode=TwoWay}" />
+                                    <local:HotkeyBox Grid.Row="1" Grid.Column="1" Margin="0,3" Text="{Binding HotkeyMicMute, Mode=TwoWay}" />
+                                    <local:HotkeyBox Grid.Row="2" Grid.Column="1" Margin="0,3" Text="{Binding HotkeyNextOutput, Mode=TwoWay}" />
+                                    <local:HotkeyBox Grid.Row="3" Grid.Column="1" Margin="0,3" Text="{Binding HotkeyNextScene, Mode=TwoWay}" />
+                                    <local:HotkeyBox Grid.Row="4" Grid.Column="1" Margin="0,3" Text="{Binding HotkeyShow, Mode=TwoWay}" />
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <Button Content="Apply hotkeys" Command="{Binding ApplyHotkeysCommand}" Margin="0,0,10,0" />
+                                    <TextBlock Text="{Binding HotkeyStatus}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Onboarding" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                <CheckBox Content="Show onboarding helpers (legend, hints, first-run tour)"
+                                          IsChecked="{Binding ShowHelpers, Source={x:Static ob:OnboardingController.Current}}" />
+                                <Button Content="&#x25B6; Replay guided tour" HorizontalAlignment="Left" Margin="0,8,0,0"
+                                        Command="{Binding StartTourCommand, Source={x:Static ob:OnboardingController.Current}}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 10. ABOUT (build history comes from changelog.json, embedded at build time) -->
             <TabItem>
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">

@@ -24,7 +24,7 @@ public sealed class ProfileExtra : ObservableObject
     public void SetSilently(bool v) { _checked = v; Raise(nameof(IsChecked)); }
 }
 
-public sealed class MainViewModel : ObservableObject, IDisposable
+public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly Dispatcher _ui = Application.Current.Dispatcher;
     private readonly DispatcherTimer _meterTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
@@ -88,7 +88,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     private int _selectedTab;
-    public int SelectedTab { get => _selectedTab; set => Set(ref _selectedTab, value); }
+    public int SelectedTab { get => _selectedTab; set { if (Set(ref _selectedTab, value)) OnTabChanged(); } }
 
     private DeviceItem? _mirrorSource;
     public DeviceItem? MirrorSource { get => _mirrorSource; set { if (Set(ref _mirrorSource, value)) Raise(nameof(IsMirrorRunning)); } }
@@ -139,6 +139,35 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string BridgeToken => Config.BridgeToken;
     public int BridgePort => Config.BridgePort;
     public string ExtensionFolder => Path.Combine(AppConfig.BaseDir, "BrowserExtension");
+    // ---- channel test tab ------------------------------------------------------------------------
+
+    public ObservableCollection<ChannelItem> TestChannels { get; } = new();
+    public string[] SignalOptions { get; } = { "Chime", "Tone (440 Hz)", "Pink noise" };
+
+    private DeviceItem? _channelDevice;
+    public DeviceItem? ChannelTestDevice
+    {
+        get => _channelDevice;
+        set { if (Set(ref _channelDevice, value)) LoadChannels(); }
+    }
+
+    private int _signalIndex;
+    public int SelectedSignal { get => _signalIndex; set => Set(ref _signalIndex, value); }
+
+    private double _channelLevel = 60;
+    public double ChannelLevel { get => _channelLevel; set => Set(ref _channelLevel, value); }
+
+    private bool _channelRepeat;
+    public bool ChannelRepeat { get => _channelRepeat; set => Set(ref _channelRepeat, value); }
+
+    private string _channelLayoutText = "";
+    public string ChannelLayoutText { get => _channelLayoutText; set => Set(ref _channelLayoutText, value); }
+
+    private string _channelStatus = "Pick channels, then press a Play button.";
+    public string ChannelStatus { get => _channelStatus; set => Set(ref _channelStatus, value); }
+
+    private int _channelRun;   // ignores late callbacks from a test that was replaced
+
     // About tab
     public string AppVersion => AppInfo.Version;
     public IReadOnlyList<ChangelogBuild> BuildHistory { get; } = Changelog.Load();
@@ -170,6 +199,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ICommand CopyTokenCommand { get; }
     public ICommand OpenExtensionFolderCommand { get; }
     public ICommand StopTestCommand { get; }
+    public ICommand ChannelPresetCommand { get; }
+    public ICommand PlayChannelsTogetherCommand { get; }
+    public ICommand PlayChannelsInTurnCommand { get; }
+    public ICommand ChannelTestFromDeviceCommand { get; }
 
     public MainViewModel(AppConfig config)
     {
@@ -207,7 +240,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             if (o is not SessionItem s) return;
             MirrorSource = DeviceList.FirstOrDefault(d => d.Id == s.SourceDeviceId) ?? MirrorSource;
-            SelectedTab = 2;
+            SelectedTab = TabMirror;
             StatusText = $"Mirror source set to the device {s.Name} plays on. Tick targets and press Start.";
         });
         StartMirrorCommand = new RelayCommand(StartMirror);
@@ -269,6 +302,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (o is BrowserTabItem t && Bridge != null) _ = Bridge.ReleaseTab(t.ConnectionId, t.TabId);
         });
         CopyTokenCommand = new RelayCommand(() => { Clipboard.SetText(Config.BridgeToken); StatusText = "Bridge token copied."; });
+        ChannelPresetCommand = new RelayCommand(o => ApplyChannelPreset(o as string ?? ""));
+        PlayChannelsTogetherCommand = new RelayCommand(() => PlayChannels(oneByOne: false));
+        PlayChannelsInTurnCommand = new RelayCommand(() => PlayChannels(oneByOne: true));
+        ChannelTestFromDeviceCommand = new RelayCommand(o =>
+        {
+            if (o is not DeviceItem d) return;
+            ChannelTestDevice = d;
+            SelectedTab = ChannelTestTab;
+        });
+
         OpenExtensionFolderCommand = new RelayCommand(() =>
         {
             Directory.CreateDirectory(ExtensionFolder);
@@ -301,6 +344,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
         Raise(nameof(BridgeStatus));
         _ = RefreshMedia();
+        InitFeatures();
         StatusText = Routing.PerAppAvailable ? "Ready." : "Ready - but per-app routing is unavailable on this Windows build.";
     }
 
@@ -313,6 +357,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             foreach (var d in DeviceList)
                 if (Devices.Get(d.Id) is { } dev) d.Peak = Math.Sqrt(Devices.ReadPeak(dev));
             SessionSvc.UpdateMeters();
+            TickInputs();
         }
         catch { }
     }
@@ -324,7 +369,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             SessionSvc.Refresh();
             // pick up external volume/mute changes (hardware keys, Windows mixer)
             foreach (var d in DeviceList)
-                if (Devices.Get(d.Id) is { } dev && Devices.TryReadVolume(dev, out var v, out var m)) d.SetFromEngine(v, m);
+                if (Devices.Get(d.Id) is { } dev && Devices.TryReadVolume(dev, out var v, out var m)) d.SetFromEngine(v, m, Devices.ReadBalance(dev));
+            SyncInputVolumes();
             SyncMaster();
             Raise(nameof(BridgeStatus));
         }
@@ -350,6 +396,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             MirrorSource = DeviceList.FirstOrDefault(d => d.IsDefault) ?? DeviceList.FirstOrDefault();
         Raise(nameof(IsMirrorRunning));
         RebuildProfileExtras();
+        RefreshInputs();
+        SurroundHotplug();
         StatusText = "Audio devices changed.";
     }
 
@@ -369,12 +417,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 item = new DeviceItem { Id = d.ID };
                 item.UserVolumeChanged += i => Devices.SetVolume(i.Id, i.Volume);
                 item.UserMuteChanged += i => Devices.SetMute(i.Id, i.IsMuted);
+                HookDeviceItem(item);
                 DeviceList.Add(item);
             }
             item.Name = DeviceService.NameOf(d);
             item.IsDefault = d.ID == defId;
-            if (Devices.TryReadVolume(d, out var v, out var m)) item.SetFromEngine(v, m);
+            if (Devices.TryReadVolume(d, out var v, out var m)) item.SetFromEngine(v, m, Devices.ReadBalance(d));
         }
+
+        if (ChannelTestDevice == null || !DeviceList.Contains(ChannelTestDevice))
+            ChannelTestDevice = DeviceList.FirstOrDefault(i => i.IsDefault) ?? DeviceList.FirstOrDefault();
 
         // Incremental update so open dropdowns keep their selection (no Clear()).
         if (OutputChoices.Count == 0) OutputChoices.Add(new DeviceChoice("", "System default"));
@@ -397,6 +449,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (!Routing.PerAppAvailable) { StatusText = "Per-app routing is not available on this Windows build."; return; }
         bool ok = Routing.RouteProcess(s.Pid, target);
         SessionSvc.ReflectRoute(s.Pid, target);
+        if (ok) Remember(s, target);
         StatusText = ok ? $"{s.Name} -> {NameOfDevice(target)}" : $"Could not route {s.Name} (process may be elevated or protected).";
     }
 
@@ -404,7 +457,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         if (s.IsSystemSounds) return;
         var rule = Routing.MatchRule(s.ExePath);
-        if (rule == null || !Routing.MarkRuleRouted(s.Pid)) return;
+        if (rule == null) { ApplyRemembered(s); return; }
+        if (!Routing.MarkRuleRouted(s.Pid)) return;
 
         if (Routing.RouteProcess(s.Pid, rule.TargetId))
         {
@@ -421,6 +475,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public void ResetAll()
     {
+        StopSurround(quiet: true);
+        SurroundStatus = "Surround is off.";
+        MarkActive(null);
         Mirror.StopAll();
         Tester.Stop();
         Routing.ResetAll();
@@ -440,13 +497,92 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         StatusText = n > 0 ? $"Playing test sound on {n} device(s) ({label})." : "Could not start playback on that device.";
     }
 
+    // ---- channel test -------------------------------------------------------------------------------
+
+    /// <summary>Index of the Channel test tab in MainWindow.xaml.</summary>
+    public const int ChannelTestTab = TabChannel;
+
+    private void LoadChannels()
+    {
+        _channelRun++;
+        TestChannels.Clear();
+        if (ChannelTestDevice == null) { ChannelLayoutText = "No output device."; return; }
+
+        var layout = Tester.GetLayout(ChannelTestDevice.Id);
+        foreach (var c in layout)
+            TestChannels.Add(new ChannelItem { Index = c.Index, Name = c.Name, Short = c.Short, IsLfe = c.IsLfe, IsSelected = true });
+
+        ChannelLayoutText = layout.Count switch
+        {
+            0 => "Could not read this device's channels.",
+            1 => "Mono (1 channel)",
+            2 => "Stereo (2 channels). Center plays on both speakers at once (phantom center).",
+            6 => "5.1 surround (6 channels)",
+            8 => "7.1 surround (8 channels)",
+            var n => $"{n} channels"
+        };
+    }
+
+    private void ApplyChannelPreset(string preset)
+    {
+        bool hasCenter = TestChannels.Any(c => c.Short == "C");
+        foreach (var c in TestChannels)
+        {
+            c.IsSelected = preset switch
+            {
+                "Left" => c.Short is "FL" or "M",
+                "Right" => c.Short is "FR" or "M",
+                // a real center speaker if there is one, otherwise both front speakers (phantom center)
+                "Center" => hasCenter ? c.Short is "C" : c.Short is "FL" or "FR" or "M",
+                "All" => true,
+                _ => false
+            };
+        }
+    }
+
+    private void PlayChannels(bool oneByOne)
+    {
+        var device = ChannelTestDevice;
+        var picked = TestChannels.Where(c => c.IsSelected).ToList();
+        if (device == null) { ChannelStatus = "Choose a device first."; return; }
+        if (picked.Count == 0) { ChannelStatus = "Tick at least one channel (or use a preset)."; return; }
+
+        int run = ++_channelRun;
+        foreach (var c in TestChannels) c.IsPlaying = false;
+
+        void OnChannel(int ch) => _ui.InvokeAsync(() =>
+        {
+            if (run != _channelRun) return;
+            if (ch < 0)
+            {
+                foreach (var c in TestChannels) c.IsPlaying = false;
+                ChannelStatus = "Channel test finished.";
+                return;
+            }
+            foreach (var c in TestChannels) c.IsPlaying = oneByOne ? c.Index == ch : c.IsSelected;
+            var now = TestChannels.FirstOrDefault(c => c.Index == ch);
+            ChannelStatus = oneByOne && now != null ? $"Now playing: {now.Name}" : $"Playing {picked.Count} channel(s) together";
+        });
+
+        bool ok = Tester.PlayChannels(device.Id, picked.Select(c => c.Index), oneByOne, ChannelRepeat,
+                                      (TestSignal)SelectedSignal, ChannelLevel / 100.0, OnChannel);
+        if (!ok) { ChannelStatus = "Could not start playback on that device."; return; }
+        if (!oneByOne)
+        {
+            foreach (var c in picked) c.IsPlaying = true;
+            ChannelStatus = "Playing together: " + string.Join(" + ", picked.Select(c => c.Short));
+        }
+        else ChannelStatus = "Playing each channel in turn...";
+        StatusText = $"Channel test on {device.Name}.";
+    }
+
     // ---- mirror -------------------------------------------------------------------------------------
 
     private void StartMirror()
     {
         if (MirrorSource == null) { MirrorStatus = "Choose a source device."; return; }
         var targets = DeviceList.Where(d => d.IsMirrorTarget && d.Id != MirrorSource.Id).Select(d => d.Id).ToList();
-        Mirror.StartOrUpdate(MirrorSource.Id, targets, SelectedBuffer);
+        Mirror.StartOrUpdate(MirrorSource.Id, targets, SelectedBuffer, MirrorDelays());
         Raise(nameof(IsMirrorRunning));
     }
 
@@ -569,6 +705,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         // Most important first: put Windows routing back before anything else can throw.
         try { Routing.ResetAll(); } catch { }
         try { Mirror.StopAll(); } catch { }
+        try { DisposeFeatures(); } catch { }
         try { Tester.Dispose(); } catch { }
         foreach (var t in new[] { _meterTimer, _sessionTimer, _hotplugTimer, _mediaTimer, _saveTimer })
         { try { t.Stop(); } catch { } }

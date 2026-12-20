@@ -45,6 +45,22 @@ public sealed class AppConfig
     public string? TestFilePath { get; set; }
     public List<AppProfile> Profiles { get; set; } = new();
 
+    // ---- 1.0.0.4 features ----
+    /// <summary>Re-apply each app's chosen device whenever it opens audio.</summary>
+    public bool RememberRoutes { get; set; } = true;
+    public List<RememberedRoute> RememberedRoutes { get; set; } = new();
+    public List<Scene> Scenes { get; set; } = new();
+    /// <summary>Mirror target delay in ms, by device id.</summary>
+    public Dictionary<string, int> MirrorDelays { get; set; } = new();
+    public SurroundConfig Surround { get; set; } = new();
+    public bool CheckForUpdates { get; set; } = true;
+    public bool HotkeysEnabled { get; set; } = true;
+    public string HotkeyMute { get; set; } = "Ctrl+Alt+M";
+    public string HotkeyMicMute { get; set; } = "Ctrl+Alt+K";
+    public string HotkeyNextOutput { get; set; } = "Ctrl+Alt+O";
+    public string HotkeyNextScene { get; set; } = "Ctrl+Alt+S";
+    public string HotkeyShow { get; set; } = "Ctrl+Alt+A";
+
     private static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,

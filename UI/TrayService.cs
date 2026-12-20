@@ -9,6 +9,15 @@ public sealed class TrayService : IDisposable
 {
     private readonly NotifyIcon _icon;
     private readonly ToolStripMenuItem _muteItem;
+    private readonly ToolStripMenuItem _outputsItem = new("Output device");
+    private readonly ToolStripMenuItem _scenesItem = new("Scenes");
+    private bool _dark = true;
+
+    /// <summary>Lists for the "Output device" and "Scenes" submenus, rebuilt each time the menu opens.</summary>
+    public Func<IEnumerable<(string Id, string Name, bool Current)>>? Outputs { get; set; }
+    public Action<string>? SelectOutput { get; set; }
+    public Func<IEnumerable<(string Name, bool Active)>>? Scenes { get; set; }
+    public Action<string>? SelectScene { get; set; }
 
     public TrayService(Func<bool> isMuted, Action toggleMute, Action show, Action resetDefaults, Action exitAndRestore)
     {
@@ -19,10 +28,19 @@ public sealed class TrayService : IDisposable
         _muteItem = new ToolStripMenuItem("Mute System") { CheckOnClick = false };
         _muteItem.Click += (_, _) => toggleMute();
         menu.Items.Add(_muteItem);
+        menu.Items.Add(_outputsItem);
+        menu.Items.Add(_scenesItem);
+        _outputsItem.DropDownItems.Add("(none)");
+        _scenesItem.DropDownItems.Add("(none)");
         menu.Items.Add("Reset Defaults", null, (_, _) => resetDefaults());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit && Restore", null, (_, _) => exitAndRestore());
-        menu.Opening += (_, _) => _muteItem.Checked = isMuted();
+        menu.Opening += (_, _) =>
+        {
+            _muteItem.Checked = isMuted();
+            Rebuild(_outputsItem, Outputs?.Invoke().Select(o => (o.Id, o.Name, o.Current)), id => SelectOutput?.Invoke(id), "No output devices");
+            Rebuild(_scenesItem, Scenes?.Invoke().Select(s => (s.Name, s.Name, s.Active)), n => SelectScene?.Invoke(n), "No scenes saved");
+        };
 
         _icon = new NotifyIcon
         {
@@ -34,8 +52,30 @@ public sealed class TrayService : IDisposable
         _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) show(); };
     }
 
+    private void Rebuild(ToolStripMenuItem parent, IEnumerable<(string Key, string Text, bool Check)>? items, Action<string> pick, string empty)
+    {
+        parent.DropDownItems.Clear();
+        foreach (var (key, text, check) in items ?? Enumerable.Empty<(string, string, bool)>())
+        {
+            var k = key;
+            var mi = new ToolStripMenuItem(text) { Checked = check };
+            mi.Click += (_, _) => pick(k);
+            parent.DropDownItems.Add(mi);
+        }
+        if (parent.DropDownItems.Count == 0) parent.DropDownItems.Add(new ToolStripMenuItem(empty) { Enabled = false });
+        Paint(parent.DropDown.Items);
+    }
+
+    private void Paint(ToolStripItemCollection items)
+    {
+        var bg = _dark ? Color.FromArgb(0x1D, 0x26, 0x40) : Color.FromArgb(0xF4, 0xF6, 0xFB);
+        var fg = _dark ? Color.FromArgb(0xEA, 0xF0, 0xFF) : Color.FromArgb(0x15, 0x1B, 0x2E);
+        foreach (ToolStripItem i in items) { i.BackColor = bg; i.ForeColor = fg; }
+    }
+
     public void ApplyTheme(bool dark)
     {
+        _dark = dark;
         var bg = dark ? Color.FromArgb(0x1D, 0x26, 0x40) : Color.FromArgb(0xF4, 0xF6, 0xFB);
         var fg = dark ? Color.FromArgb(0xEA, 0xF0, 0xFF) : Color.FromArgb(0x15, 0x1B, 0x2E);
         var menu = _icon.ContextMenuStrip!;

@@ -8,6 +8,9 @@ public static class AppInfo
     public static string Version { get; } =
         Assembly.GetExecutingAssembly().GetName().Version?.ToString(4) ?? "1.0.0.0";
 
+    /// <summary>GitHub repository used for the update check (owner/name).</summary>
+    public const string Repo = "severdthumbz-coder/AudioRouter";
+
     /// <summary>e.g. "AudioRouter v1.0.0.1"</summary>
     public static string Title => $"AudioRouter v{Version}";
 }

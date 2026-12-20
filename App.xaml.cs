@@ -66,6 +66,22 @@ public partial class App : Application
             resetDefaults: () => Dispatcher.Invoke(() => _vm!.ResetAll()),
             exitAndRestore: () => Dispatcher.Invoke(ExitAndRestore));
 
+        _tray.Outputs = () => _vm!.DeviceList.Select(d => (d.Id, d.Name, d.IsDefault)).ToList();
+        _tray.SelectOutput = id => Dispatcher.Invoke(() => _vm!.SetOutput(id));
+        _tray.Scenes = () => _vm!.Scenes.Select(s => (s.Name, s.IsActive)).ToList();
+        _tray.SelectScene = name => Dispatcher.Invoke(() =>
+        {
+            if (_vm!.Scenes.FirstOrDefault(s => s.Name == name) is { } scene) _vm.ApplyScene(scene);
+        });
+        _vm.Notify += msg => { if (_window?.IsActive != true) _tray?.Balloon(msg); };
+        _vm.ShowWindowAction = ShowWindow;
+
+        // Global hotkeys need a window handle even when starting hidden in the tray.
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(_window).EnsureHandle();
+        _vm.Hotkeys = new HotkeyService(hwnd);
+        _vm.Hotkeys.Pressed += _vm.OnHotkey;
+        _vm.ApplyHotkeys();
+
         ThemeService.Changed += () => _tray?.ApplyTheme(ThemeService.IsDark);
         _tray.ApplyTheme(ThemeService.IsDark);
         _window.CloseToTray = () => !Exiting && _vm!.Config.CloseToTray;
