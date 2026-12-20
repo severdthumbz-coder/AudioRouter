@@ -50,6 +50,12 @@ public partial class App : Application
 
         var config = AppConfig.Load();
         ThemeService.Apply(config.Theme);
+        OnboardingKit.OnboardingController.Current.Initialize(
+            new OnboardingKit.DelegateOnboardingStore(
+                () => config.ShowOnboardingHelpers, v => config.ShowOnboardingHelpers = v,
+                () => config.HasSeenTour, v => config.HasSeenTour = v,
+                config.Save),
+            OnboardingContent.TourSteps, OnboardingContent.LegendItems);
         _vm = new MainViewModel(config);
         _window = new MainWindow(_vm);
 

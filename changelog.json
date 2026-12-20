@@ -8,6 +8,27 @@
 {
   "builds": [
     {
+      "version": "1.0.0.3",
+      "date": "2026-12-20",
+      "title": "Guided tour",
+      "inferred": false,
+      "revisions": [
+        {
+          "name": "Revision 1",
+          "summary": "Guided tour, hints and legend (Onboarding kit)",
+          "inferred": false,
+          "features": [
+            "Guided tour: an 8-step walkthrough of every tab that opens by itself on first launch (keys: \u2192 next, \u2190 back, Esc skip)",
+            "Replay guided tour button and the color legend on the About tab",
+            "\u2754 legend button in the toolbar explaining the app's colors",
+            "\u24D8 hints on every tab and on key sections",
+            "\"Show onboarding helpers\" switch on the About tab, saved in config.json",
+            "Tour, legend and hints follow the Dark / Light / System theme"
+          ]
+        }
+      ]
+    },
+    {
       "version": "1.0.0.2",
       "date": "2026-12-20",
       "title": "About tab and release workflow",

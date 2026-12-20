@@ -60,6 +60,14 @@ public static class ThemeService
             B("AR.MeterBrush", Cyan);
             B("AR.MeterTrack", "#2B365C");
             B("AR.DotOff", "#3A4570");
+            // Onboarding kit (tour card, legend, hints)
+            B("OnbSurfaceBrush", "#1D2640");
+            B("OnbForegroundBrush", "#EAF0FF");
+            B("OnbMutedBrush", "#A7B4D6");
+            B("OnbBorderBrush", "#323E66");
+            B("OnbAccentBrush", Cyan);
+            B("OnbOnAccentBrush", "#0A1222");
+            B("OnbScrimBrush", "#B0000000");
         }
         else
         {
@@ -81,6 +89,13 @@ public static class ThemeService
             B("AR.MeterBrush", "#0F8DB5");
             B("AR.MeterTrack", "#D3DAEC");
             B("AR.DotOff", "#BCC5DD");
+            B("OnbSurfaceBrush", "#FFFFFF");
+            B("OnbForegroundBrush", "#151B2E");
+            B("OnbMutedBrush", "#566083");
+            B("OnbBorderBrush", "#CED6EA");
+            B("OnbAccentBrush", "#0F8DB5");
+            B("OnbOnAccentBrush", "#FFFFFF");
+            B("OnbScrimBrush", "#80101828");
         }
         // keep every accent-consuming WPF-UI control in sync
         r["SystemAccentColorPrimaryBrush"] = r["AccentFillColorDefaultBrush"];

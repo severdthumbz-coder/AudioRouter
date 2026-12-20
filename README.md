@@ -24,6 +24,7 @@ Core/BrowserBridge BrowserBridgeServer (loopback WebSocket), MediaSessionReader 
 Models             DeviceItem, SessionItem, AppConfig/AppProfile, BrowserModels
 UI/Views           MainWindow.xaml(.cs)      UI/ViewModels MainViewModel, RelayCommand      UI/TrayService
 BrowserExtension   MV3 extension (background, offscreen, popup, options)
+Onboarding         Onboarding kit: guided tour, hint markers, legend (tour text in UI/OnboardingContent.cs)
 ```
 
 NuGet: `NAudio` 2.2.1, `WPF-UI` 3.0.5 (dark Fluent theme through its resource dictionaries only).

@@ -17,6 +17,10 @@ public partial class MainWindow : Window
         Title = Models.AppInfo.Title;
         DataContext = vm;
         SourceInitialized += (_, _) => ThemeService.ApplyTitleBar(this);
+
+        // Guided tour: steps switch tabs through the view model; first run starts once the window has drawn.
+        OnboardingKit.OnboardingController.Current.SetTabSelector(i => vm.SelectedTab = i);
+        Loaded += (_, _) => OnboardingKit.OnboardingController.Current.ScheduleAutoStart(Dispatcher);
     }
 
     protected override void OnClosing(CancelEventArgs e)

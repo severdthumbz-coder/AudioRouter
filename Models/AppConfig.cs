@@ -35,6 +35,10 @@ public sealed class AppConfig
     public bool CloseToTray { get; set; } = true;
     /// <summary>"Dark", "Light" or "System".</summary>
     public string Theme { get; set; } = "Dark";
+    /// <summary>Guided tour, ⓘ hints and the legend button (Onboarding kit).</summary>
+    public bool ShowOnboardingHelpers { get; set; } = true;
+    /// <summary>True once the first-run tour was finished or skipped.</summary>
+    public bool HasSeenTour { get; set; } = false;
     public bool BridgeEnabled { get; set; } = true;
     public int BridgePort { get; set; } = 47820;
     public string BridgeToken { get; set; } = "";

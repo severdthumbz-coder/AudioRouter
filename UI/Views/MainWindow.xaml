@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:ob="clr-namespace:OnboardingKit"
         Title="AudioRouter" Icon="pack://application:,,,/Assets/AudioRouter.ico" Width="1120" Height="740" MinWidth="900" MinHeight="520"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource ApplicationBackgroundBrush}"
@@ -118,6 +119,7 @@
                 </StackPanel>
                 <Button DockPanel.Dock="Right" Content="Exit &amp; restore" Click="OnExitClick"
                         Foreground="{DynamicResource AR.Orange}" BorderBrush="{DynamicResource AR.Orange}" />
+                <ob:LegendButton DockPanel.Dock="Right" Margin="0,0,8,0" VerticalAlignment="Center" />
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0">
                     <TextBlock Text="Test sound:" Style="{StaticResource Dim}" VerticalAlignment="Center" Margin="0,0,6,0" />
                     <TextBlock Text="{Binding TestFileText}" VerticalAlignment="Center" Margin="0,0,8,0" MaxWidth="200" TextTrimming="CharacterEllipsis" />
@@ -130,7 +132,13 @@
         <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedTab, Mode=TwoWay}">
 
             <!-- 1. DEVICES -->
-            <TabItem Header="Devices">
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Devices" />
+                        <ob:HintMarker Margin="6,0,0,0" Hint="Every output device on this PC. Set default changes the Windows default output; volume and mute here are not undone by Reset." />
+                    </StackPanel>
+                </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,10,6,0">
                     <ItemsControl ItemsSource="{Binding DeviceList}">
                         <ItemsControl.ItemTemplate>
@@ -173,7 +181,13 @@
             </TabItem>
 
             <!-- 2. APPLICATIONS -->
-            <TabItem Header="Applications">
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Applications" />
+                        <ob:HintMarker Margin="6,0,0,0" Hint="One row per app with an audio session. A route set here is undone by Reset all to default and on exit." />
+                    </StackPanel>
+                </TabItem.Header>
                 <DockPanel Margin="0,10,0,0">
                     <TextBlock DockPanel.Dock="Top" Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,0,0,8"
                                Text="Every app with an audio session. The meter lights up when it is really making sound. Pick a target device to route the app there (some apps need to pause/resume their audio before the move takes effect)." />
@@ -184,12 +198,21 @@
             </TabItem>
 
             <!-- 3. MIRROR -->
-            <TabItem Header="Mirror / Multi-Out">
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Mirror / Multi-Out" />
+                        <ob:HintMarker Margin="6,0,0,0" Hint="Plays everything on one device on extra devices too. Mirroring works per device, so to mirror a single app, route it to a spare device first." />
+                    </StackPanel>
+                </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,10,6,0">
                     <StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="Source (what gets captured)" FontWeight="SemiBold" />
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="Source (what gets captured)" FontWeight="SemiBold" />
+                                    <ob:HintMarker Margin="8,0,0,0" Hint="The device whose sound is copied. It keeps playing normally; it can't also be a target." />
+                                </StackPanel>
                                 <ComboBox ItemsSource="{Binding DeviceList}" DisplayMemberPath="Name" SelectedItem="{Binding MirrorSource, Mode=TwoWay}" Margin="0,6,0,12" />
 
                                 <TextBlock Text="Also play on" FontWeight="SemiBold" />
@@ -231,7 +254,13 @@
             </TabItem>
 
             <!-- 4. LAUNCHER -->
-            <TabItem Header="App Profiles / Launch">
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="App Profiles / Launch" />
+                        <ob:HintMarker Margin="6,0,0,0" Hint="Saved apps with their output devices. Routing is applied only when the app is started from here with Launch." />
+                    </StackPanel>
+                </TabItem.Header>
                 <Grid Margin="0,10,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="240" />
@@ -317,7 +346,13 @@
             </TabItem>
 
             <!-- 5. BROWSER -->
-            <TabItem Header="Browser tabs">
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Browser tabs" />
+                        <ob:HintMarker Margin="6,0,0,0" Hint="Windows shows browsers per process, not per tab. Per-tab control needs the companion extension and its token." />
+                    </StackPanel>
+                </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,10,6,0">
                     <StackPanel>
                         <TextBlock Text="Browser audio sessions (Windows)" FontWeight="SemiBold" Margin="0,0,0,2" />
@@ -340,7 +375,10 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
-                        <TextBlock Text="Per-tab control (companion extension)" FontWeight="SemiBold" Margin="0,16,0,6" />
+                        <StackPanel Orientation="Horizontal" Margin="0,16,0,6">
+                            <TextBlock Text="Per-tab control (companion extension)" FontWeight="SemiBold" />
+                            <ob:HintMarker Margin="8,0,0,0" Hint="Mute works on any tab. To route a tab, press 'Capture this tab' in the extension popup first; Chrome requires that click." />
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="{Binding BridgeStatus}" Margin="0,0,0,8" />
@@ -392,7 +430,13 @@
                 </ScrollViewer>
             </TabItem>
             <!-- 6. ABOUT (build history comes from changelog.json, embedded at build time) -->
-            <TabItem Header="About">
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="About" />
+                        <ob:HintMarker Margin="6,0,0,0" Hint="Version, build history and help. Turn the onboarding helpers on or off here." />
+                    </StackPanel>
+                </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,10,6,0">
                     <StackPanel>
                         <Border Style="{StaticResource Card}">
@@ -408,7 +452,24 @@
                             </DockPanel>
                         </Border>
 
-                        <TextBlock Text="Build history" FontWeight="SemiBold" Margin="0,8,0,2" />
+                        <TextBlock Text="Guided tour &amp; helpers" FontWeight="SemiBold" Margin="0,8,0,6" />
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                           Text="A one-minute walkthrough of every tab. It opens by itself the first time AudioRouter starts." />
+                                <Button Content="&#x25B6; Replay guided tour" HorizontalAlignment="Left"
+                                        Command="{Binding StartTourCommand, Source={x:Static ob:OnboardingController.Current}}" />
+                                <CheckBox Content="Show onboarding helpers (legend, hints, first-run tour)" Margin="0,10,0,0"
+                                          IsChecked="{Binding ShowHelpers, Source={x:Static ob:OnboardingController.Current}}" />
+                                <TextBlock Text="Legend" FontWeight="SemiBold" Margin="0,12,0,6" />
+                                <ob:LegendList />
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,2">
+                            <TextBlock Text="Build history" FontWeight="SemiBold" />
+                            <ob:HintMarker Margin="8,0,0,0" Hint="Read from changelog.json in the project folder. Add an entry there for each new build." />
+                        </StackPanel>
                         <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,0,0,8"
                                    Text="Features introduced in each build and revision, newest first. Entries tagged 'inferred' were reconstructed afterwards from the project files rather than recorded at the time." />
 
@@ -484,5 +545,8 @@
                 <TextBlock Style="{StaticResource Dim}" Text="{Binding CapabilityText}" />
             </StackPanel>
         </DockPanel>
+
+        <!-- Guided tour: covers the whole window (negative margin cancels the root Grid's 14 px margin) -->
+        <ob:TourOverlay Grid.RowSpan="99" Grid.ColumnSpan="99" Panel.ZIndex="500" Margin="-14" />
     </Grid>
 </Window>
