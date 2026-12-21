@@ -62,11 +62,14 @@ public sealed partial class MainViewModel
             StatusText = Routing.SetDefaultInput(d.Id) ? $"Default microphone is now {d.Name}." : "Could not switch the default microphone.";
             RefreshInputs();
         });
-        StartSurroundCommand = new RelayCommand(StartSurround);
+        StartSurroundCommand = new RelayCommand(() => { _surroundRetried = false; StartSurround(); });
         StopSurroundCommand = new RelayCommand(StopSurround);
         TestSurroundPositionCommand = new RelayCommand(o => { if (o is SurroundAssignment a) TestPosition(a); });
         ApplyHotkeysCommand = new RelayCommand(ApplyHotkeys);
         CheckUpdatesCommand = new RelayCommand(async () => await CheckUpdates(manual: true));
+        ClearAppOverridesCommand = new RelayCommand(ClearAppOverrides);
+        ExportSettingsCommand = new RelayCommand(ExportSettings);
+        ImportSettingsCommand = new RelayCommand(ImportSettings);
         OpenUpdateCommand = new RelayCommand(() =>
         {
             try { Process.Start(new ProcessStartInfo(UpdateUrl) { UseShellExecute = true }); } catch { }
@@ -92,21 +95,32 @@ public sealed partial class MainViewModel
     public ICommand ApplyHotkeysCommand { get; private set; } = null!;
     public ICommand CheckUpdatesCommand { get; private set; } = null!;
     public ICommand OpenUpdateCommand { get; private set; } = null!;
+    public ICommand ClearAppOverridesCommand { get; private set; } = null!;
+    public ICommand ExportSettingsCommand { get; private set; } = null!;
+    public ICommand ImportSettingsCommand { get; private set; } = null!;
+
+    /// <summary>Set by App: exit (restoring audio) and start a fresh copy, e.g. after importing settings.</summary>
+    public Action? RestartAction { get; set; }
 
     private void OnTabChanged()
     {
+        if (SelectedTab == TabBrowser && _windowVisible) _ = RefreshMedia();
         if (_inputMeter == null) return;
-        if (SelectedTab == TabMics) _inputMeter.Start(InputList.Select(i => i.Id));
+        if (SelectedTab == TabMics && _windowVisible) _inputMeter.Start(InputList.Select(i => i.Id));
         else if (_inputMeter.Running) { _inputMeter.Stop(); foreach (var i in InputList) i.Peak = 0; }
     }
 
-    /// <summary>Device id that still exists, re-matched by name if Windows gave the device a new id. "" if gone.</summary>
+    /// <summary>Device id that still exists, re-matched by name if Windows gave the device a new id. "" if gone.
+    /// A name only counts when exactly one device has it: two identical USB devices must not be swapped.</summary>
     private string ResolveDevice(string id, string name)
     {
         if (string.IsNullOrEmpty(id)) return "";
         if (DeviceList.Any(d => d.Id == id) || InputList.Any(d => d.Id == id)) return id;
-        if (name.Length == 0) return "";
-        return DeviceList.FirstOrDefault(d => d.Name == name)?.Id ?? InputList.FirstOrDefault(d => d.Name == name)?.Id ?? "";
+        if (string.IsNullOrEmpty(name)) return "";
+        var outs = DeviceList.Where(d => d.Name == name).ToList();
+        if (outs.Count == 1) return outs[0].Id;
+        var ins = InputList.Where(d => d.Name == name).ToList();
+        return outs.Count == 0 && ins.Count == 1 ? ins[0].Id : "";
     }
 
     private void HookDeviceItem(DeviceItem item)
@@ -147,9 +161,46 @@ public sealed partial class MainViewModel
         if (!Config.RememberRoutes || s.IsSystemSounds || string.IsNullOrEmpty(s.ExePath)) return;
         _rememberApplied.Add(s.Pid);
         var existing = RememberedRoutes.FirstOrDefault(r => ProcessUtil.SamePath(r.ExePath, s.ExePath));
+        int at = existing != null ? RememberedRoutes.IndexOf(existing) : RememberedRoutes.Count;
         if (existing != null) RememberedRoutes.Remove(existing);
-        if (!string.IsNullOrEmpty(target))
-            RememberedRoutes.Add(new RememberedRoute { ExePath = s.ExePath, AppName = s.Name, DeviceId = target, DeviceName = NameOfDevice(target) });
+        // "System default" forgets the device, but a remembered volume stays.
+        if (!string.IsNullOrEmpty(target) || existing?.Volume != null)
+            RememberedRoutes.Insert(at, new RememberedRoute
+            {
+                ExePath = s.ExePath, AppName = s.Name, Volume = existing?.Volume,
+                DeviceId = target, DeviceName = string.IsNullOrEmpty(target) ? "" : NameOfDevice(target)
+            });
+        SyncRememberedToConfig();
+    }
+
+    // ---- remembered app volume (saved 0.6 s after the slider stops, not on every step of the drag) ----
+
+    private readonly Dictionary<string, SessionItem> _volumeToRemember = new(StringComparer.OrdinalIgnoreCase);
+    private DispatcherTimer? _volumeTimer;
+
+    private void RememberVolumeSoon(SessionItem s)
+    {
+        if (!Config.RememberRoutes || s.IsSystemSounds || string.IsNullOrEmpty(s.ExePath)) return;
+        _volumeToRemember[s.ExePath] = s;
+        if (_volumeTimer == null)
+        {
+            _volumeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+            _volumeTimer.Tick += (_, _) => { _volumeTimer.Stop(); FlushRememberedVolumes(); };
+        }
+        _volumeTimer.Stop(); _volumeTimer.Start();
+    }
+
+    private void FlushRememberedVolumes()
+    {
+        foreach (var s in _volumeToRemember.Values)
+        {
+            var existing = RememberedRoutes.FirstOrDefault(r => ProcessUtil.SamePath(r.ExePath, s.ExePath));
+            var entry = existing?.Clone() ?? new RememberedRoute { ExePath = s.ExePath, AppName = s.Name };
+            entry.Volume = Math.Round(s.Volume);
+            if (existing != null) RememberedRoutes[RememberedRoutes.IndexOf(existing)] = entry;
+            else RememberedRoutes.Add(entry);
+        }
+        _volumeToRemember.Clear();
         SyncRememberedToConfig();
     }
 
@@ -160,17 +211,29 @@ public sealed partial class MainViewModel
         StatusText = $"{r.AppName} will no longer be moved to {r.DeviceName} automatically.";
     }
 
-    /// <summary>New audio session without a launch rule: apply its remembered device, once per process.</summary>
+    /// <summary>New audio session without a launch rule: apply its remembered device and volume, once per process.</summary>
     private void ApplyRemembered(SessionItem s)
     {
         if (!Config.RememberRoutes || s.IsSystemSounds || string.IsNullOrEmpty(s.ExePath)) return;
         var r = RememberedRoutes.FirstOrDefault(x => ProcessUtil.SamePath(x.ExePath, s.ExePath));
-        if (r == null) return;
+        if (r == null || !_rememberApplied.Add(s.Pid)) return;
+
+        if (r.Volume is double vol)
+        {
+            // Through the property, so the engine applies it to this session (and every session of the same app).
+            foreach (var x in Sessions.Where(x => x.Pid == s.Pid && Math.Abs(x.Volume - vol) >= 1).ToList())
+            {
+                x.UserVolumeChanged -= RememberVolumeSoon;   // applying it isn't a new choice to remember
+                x.Volume = vol;
+                x.UserVolumeChanged += RememberVolumeSoon;
+            }
+        }
+
         string id = ResolveDevice(r.DeviceId, r.DeviceName);
-        if (id.Length == 0 || !_rememberApplied.Add(s.Pid)) return;
+        if (id.Length == 0) return;
         if (r.DeviceId != id) { r.DeviceId = id; SyncRememberedToConfig(); }
         if (s.TargetDeviceId == id) return;
-        if (Routing.RouteProcess(s.Pid, id))
+        if (Routing.RouteProcess(s.Pid, s.ExePath, id))
         {
             SessionSvc.ReflectRoute(s.Pid, id);
             StatusText = $"{s.Name} -> {NameOfDevice(id)} (remembered).";
@@ -249,16 +312,18 @@ public sealed partial class MainViewModel
         {
             var c = r.Clone();
             c.DeviceId = ResolveDevice(r.DeviceId, r.DeviceName);
-            if (c.DeviceId.Length > 0) RememberedRoutes.Add(c);
+            if (c.DeviceId.Length > 0 || c.Volume != null) RememberedRoutes.Add(c);
         }
         SyncRememberedToConfig();
         if (Routing.PerAppAvailable)
         {
             foreach (var x in Sessions.Where(x => !x.IsSystemSounds && x.ExePath.Length > 0).GroupBy(x => x.Pid).Select(g => g.First()).ToList())
             {
-                string target = RememberedRoutes.FirstOrDefault(r => ProcessUtil.SamePath(r.ExePath, x.ExePath))?.DeviceId ?? "";
+                var rr = RememberedRoutes.FirstOrDefault(r => ProcessUtil.SamePath(r.ExePath, x.ExePath));
+                if (rr?.Volume is double sv && Math.Abs(x.Volume - sv) >= 1) x.Volume = sv;
+                string target = rr?.DeviceId ?? "";
                 if (x.TargetDeviceId == target) continue;
-                if (Routing.RouteProcess(x.Pid, target)) SessionSvc.ReflectRoute(x.Pid, target); else problems++;
+                if (Routing.RouteProcess(x.Pid, x.ExePath, target)) SessionSvc.ReflectRoute(x.Pid, target); else problems++;
                 _rememberApplied.Add(x.Pid);
             }
         }
@@ -315,6 +380,12 @@ public sealed partial class MainViewModel
     }
 
     public void OnHotkey(string action)
+    {
+        try { RunHotkey(action); }
+        catch (Exception ex) { StatusText = "That shortcut failed: " + ex.Message; Notify?.Invoke(StatusText); }
+    }
+
+    private void RunHotkey(string action)
     {
         switch (action)
         {
@@ -443,6 +514,53 @@ public sealed partial class MainViewModel
         if (r.Newer) Notify?.Invoke(r.Message);
     }
 
+    // ================================ settings: overrides, export / import ================================
+
+    /// <summary>Same as Windows' "Reset sound devices and volumes for all apps": removes every app's device override,
+    /// including apps that aren't running (AudioRouter can only reach running apps one by one).</summary>
+    private void ClearAppOverrides()
+    {
+        var ok = System.Windows.MessageBox.Show(
+            "Remove the output device override of every app, including apps that aren't running?\n\n" +
+            "All apps go back to the Windows default output. Remembered routes stay and are applied again when each app opens audio.",
+            "AudioRouter", System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Question);
+        if (ok != System.Windows.MessageBoxResult.OK) return;
+        if (!Routing.ClearAllAppOverrides()) { StatusText = "Couldn't clear the app overrides on this Windows build."; return; }
+        _rememberApplied.Clear();
+        foreach (var x in Sessions.ToList()) SessionSvc.ReflectRoute(x.Pid, "");
+        StatusText = "Every app now follows the Windows default output.";
+    }
+
+    private void ExportSettings()
+    {
+        SaveNow();
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Export AudioRouter settings", Filter = "AudioRouter settings|*.json",
+            FileName = $"AudioRouter settings {DateTime.Now:yyyy-MM-dd}.json"
+        };
+        if (dlg.ShowDialog() != true) return;
+        StatusText = Config.SaveTo(dlg.FileName) ? $"Settings exported to {Path.GetFileName(dlg.FileName)}." : "Couldn't write that file.";
+    }
+
+    private void ImportSettings()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog { Title = "Import AudioRouter settings", Filter = "AudioRouter settings|*.json|All files|*.*" };
+        if (dlg.ShowDialog() != true) return;
+        var imported = AppConfig.TryRead(dlg.FileName);
+        if (imported == null) { StatusText = "That file isn't an AudioRouter settings file."; return; }
+        var ok = System.Windows.MessageBox.Show(
+            $"Replace all current settings (profiles, scenes, remembered routes, hotkeys, surround) with {Path.GetFileName(dlg.FileName)}?\n\n" +
+            "AudioRouter restores audio, then restarts with the imported settings. The current settings are kept as config.json.bak.",
+            "AudioRouter", System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Question);
+        if (ok != System.Windows.MessageBoxResult.OK) return;
+        imported.BridgeToken = Config.BridgeToken;   // the token belongs to this install: keep the extension connected
+        _importing = imported;
+        RestartAction?.Invoke();
+    }
+
+    private AppConfig? _importing;
+
     // ================================ 8. surround ================================
 
     public ObservableCollection<SurroundAssignment> SurroundAssignments { get; } = new();
@@ -546,8 +664,16 @@ public sealed partial class MainViewModel
             SurroundStatus = "Assign at least one speaker position to a device other than the source (the source already plays the fronts).";
             return;
         }
+        var mirrors = Mirror.Snapshot().Select(m => (m.Source, (IEnumerable<string>)m.Targets));
+        if (RouteGraph.WouldLoop(SurroundSource.Id, feeds.Select(f => f.TargetId).Distinct(), mirrors))
+        {
+            SurroundStatus = "Not started: a running mirror would send the surround speakers back into the source (a feedback loop). Stop that mirror first.";
+            StatusText = SurroundStatus;
+            return;
+        }
         var engine = new SurroundEngine(Devices);
         engine.Faulted += msg => _ui.InvokeAsync(() => SurroundStatus = msg);
+        engine.CaptureLost += () => _ui.InvokeAsync(() => OnSurroundCaptureLost(engine));
         try
         {
             engine.Start(SurroundSource.Id, SurroundUpmix, SurroundBuffer, feeds);
@@ -565,6 +691,57 @@ public sealed partial class MainViewModel
     }
 
     private void StopSurround() => StopSurround(quiet: false);
+
+    private bool _surroundRetried;
+
+    /// <summary>The surround source stopped delivering audio (format change, exclusive-mode app). Restart once.</summary>
+    private void OnSurroundCaptureLost(SurroundEngine engine)
+    {
+        if (_surround != engine) return;
+        StopSurround(quiet: true);
+        if (_surroundRetried) { SurroundStatus = "Surround stopped: the source device stopped sending audio. Press Start to try again."; return; }
+        _surroundRetried = true;
+        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        t.Tick += (_, _) => { t.Stop(); if (!_disposed) StartSurround(); };
+        t.Start();
+    }
+
+    // ================================ mirror / surround health ================================
+
+    private readonly HashSet<string> _mirrorRetried = new();
+
+    /// <summary>A mirror's capture died. Rebuild it once; a second failure stops it for good.</summary>
+    private void OnMirrorCaptureLost(string sourceId)
+    {
+        if (!Mirror.IsRunning(sourceId)) return;
+        if (!_mirrorRetried.Add(sourceId))
+        {
+            Mirror.Stop(sourceId);
+            MirrorStatus = $"Mirror from {NameOfDevice(sourceId)} stopped: the device stopped sending audio. Press Start to try again.";
+            StatusText = MirrorStatus;
+            Raise(nameof(IsMirrorRunning));
+            return;
+        }
+        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        t.Tick += (_, _) => { t.Stop(); if (!_disposed && Mirror.Restart(sourceId)) MirrorStatus = "Mirror restarted after the source device hiccuped."; Raise(nameof(IsMirrorRunning)); };
+        t.Start();
+    }
+
+    private string _mirrorHealth = "";
+    /// <summary>"Buffer 52 ms, no dropouts" for the running mirror of the selected source.</summary>
+    public string MirrorHealth { get => _mirrorHealth; private set => Set(ref _mirrorHealth, value); }
+
+    private string _surroundHealth = "";
+    public string SurroundHealth { get => _surroundHealth; private set => Set(ref _surroundHealth, value); }
+
+    private static string HealthText((int LatencyMs, long Dropouts) h) =>
+        $"Buffer {h.LatencyMs} ms, " + (h.Dropouts == 0 ? "no dropouts" : h.Dropouts == 1 ? "1 dropout" : $"{h.Dropouts} dropouts") + " since start";
+
+    private void UpdateEngineHealth()
+    {
+        MirrorHealth = MirrorSource != null && Mirror.HealthOf(MirrorSource.Id) is { } mh ? HealthText(mh) : "";
+        SurroundHealth = _surround != null ? HealthText(_surround.Health) : "";
+    }
 
     private void StopSurround(bool quiet)
     {

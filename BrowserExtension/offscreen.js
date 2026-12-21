@@ -9,6 +9,7 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === "start") start(msg.tabId, msg.streamId);
   else if (msg.type === "setSink") setSink(msg.tabId, msg.label);
   else if (msg.type === "release") release(msg.tabId);
+  else if (msg.type === "report") report();   // the service worker restarted and lost its copy of our state
 });
 
 async function start(tabId, streamId) {
@@ -35,6 +36,12 @@ async function outputs() {
 async function setSink(tabId, label) {
   const e = streams.get(tabId);
   if (!e) return;
+  if (!label) {
+    // "(system default device)": back to whatever Windows uses as default.
+    try { await e.audio.setSinkId(""); e.sink = ""; } catch (err) { console.warn(err); }
+    report();
+    return;
+  }
   const list = await outputs();
   const d = list.find((x) => x.label === label) || list.find((x) => label && x.label.includes(label));
   if (!d) { console.warn("no output device matches", label); return; }

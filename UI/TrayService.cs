@@ -18,6 +18,8 @@ public sealed class TrayService : IDisposable
     public Action<string>? SelectOutput { get; set; }
     public Func<IEnumerable<(string Name, bool Active)>>? Scenes { get; set; }
     public Action<string>? SelectScene { get; set; }
+    /// <summary>Left click: the quick panel (output, scene, mute). Double click opens the main window.</summary>
+    public Action? QuickPanel { get; set; }
 
     public TrayService(Func<bool> isMuted, Action toggleMute, Action show, Action resetDefaults, Action exitAndRestore)
     {
@@ -49,7 +51,12 @@ public sealed class TrayService : IDisposable
             Visible = true,
             ContextMenuStrip = menu
         };
-        _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) show(); };
+        _icon.MouseClick += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (QuickPanel != null) QuickPanel(); else show();
+        };
+        _icon.MouseDoubleClick += (_, e) => { if (e.Button == MouseButtons.Left) show(); };
     }
 
     private void Rebuild(ToolStripMenuItem parent, IEnumerable<(string Key, string Text, bool Check)>? items, Action<string> pick, string empty)
@@ -85,6 +92,13 @@ public sealed class TrayService : IDisposable
             i.BackColor = bg;
             i.ForeColor = i.Enabled ? fg : Color.FromArgb(0x38, 0xC8, 0xF2);   // version header in icon cyan
         }
+    }
+
+    /// <summary>Tray tooltip: app name plus the current output, e.g. "AudioRouter v1.0.0.6 - Headphones".</summary>
+    public void SetTooltip(string currentOutput)
+    {
+        string text = string.IsNullOrEmpty(currentOutput) ? Models.AppInfo.Title : $"{Models.AppInfo.Title} - {currentOutput}";
+        try { _icon.Text = text.Length > 63 ? text[..62] + "…" : text; } catch { }
     }
 
     public void Balloon(string text)

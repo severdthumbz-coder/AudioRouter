@@ -52,7 +52,7 @@ public sealed class TestPlayer : IDisposable
                 pb.Out.Init(OutputChain.ForDevice(src, pb.Device));
                 pb.Out.PlaybackStopped += (_, _) => Finish(pb);
                 pb.Out.Play();
-                _active.Add(pb);
+                lock (_active) _active.Add(pb);
                 started++;
             }
             catch { pb.Dispose(); }

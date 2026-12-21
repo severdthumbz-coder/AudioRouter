@@ -25,42 +25,55 @@ public sealed class DeviceService : IMMNotificationClient, IDisposable
 
     // ---- enumeration ------------------------------------------------------------------------
 
-    /// <summary>Re-reads the active render endpoints. Existing MMDevice objects are kept so live session handles stay valid.</summary>
+    /// <summary>Re-reads the active render endpoints. Existing MMDevice objects are kept so live session handles stay valid.
+    /// Never throws: a device that vanishes halfway through is skipped, and a failed enumeration keeps the last list.</summary>
     public IReadOnlyList<MMDevice> Refresh()
     {
-        lock (_gate)
-        {
-            var next = new Dictionary<string, MMDevice>();
-            foreach (var d in _enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
-            {
-                if (_devices.TryGetValue(d.ID, out var existing)) { next[d.ID] = existing; d.Dispose(); }
-                else next[d.ID] = d;
-            }
-            foreach (var kv in _devices)
-                if (!next.ContainsKey(kv.Key)) { try { kv.Value.Dispose(); } catch { } }
-            _devices = next;
-            return next.Values.ToList();
-        }
+        lock (_gate) { _devices = Reread(DataFlow.Render, _devices); return _devices.Values.ToList(); }
     }
 
     public IReadOnlyList<MMDevice> Devices { get { lock (_gate) return _devices.Values.ToList(); } }
 
-    /// <summary>Re-reads the active capture endpoints (microphones, line-in, virtual cable outputs).</summary>
+    /// <summary>Re-reads the active capture endpoints (microphones, line-in, virtual cable outputs). Never throws.</summary>
     public IReadOnlyList<MMDevice> RefreshInputs()
     {
-        lock (_gate)
+        lock (_gate) { _inputs = Reread(DataFlow.Capture, _inputs); return _inputs.Values.ToList(); }
+    }
+
+    private Dictionary<string, MMDevice> Reread(DataFlow flow, Dictionary<string, MMDevice> current)
+    {
+        MMDeviceCollection list;
+        int count;
+        try { list = _enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active); count = list.Count; }
+        catch { return current; }   // Windows is mid-change; the next notification retries
+
+        var next = new Dictionary<string, MMDevice>();
+        for (int i = 0; i < count; i++)
         {
-            var next = new Dictionary<string, MMDevice>();
-            foreach (var d in _enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
-            {
-                if (_inputs.TryGetValue(d.ID, out var existing)) { next[d.ID] = existing; d.Dispose(); }
-                else next[d.ID] = d;
-            }
-            foreach (var kv in _inputs)
-                if (!next.ContainsKey(kv.Key)) { try { kv.Value.Dispose(); } catch { } }
-            _inputs = next;
-            return next.Values.ToList();
+            MMDevice d;
+            string id;
+            try { d = list[i]; id = d.ID; }
+            catch { continue; }
+            if (current.TryGetValue(id, out var existing)) { next[id] = existing; try { d.Dispose(); } catch { } }
+            else { next[id] = d; Watch(d); }
         }
+        foreach (var kv in current)
+            if (!next.ContainsKey(kv.Key)) { try { kv.Value.Dispose(); } catch { } }
+        return next;
+    }
+
+    /// <summary>Raised (COM thread) with the device id when its volume, mute or channel levels change from anywhere
+    /// (hardware keys, the Windows mixer, another app). Replaces polling.</summary>
+    public event Action<string>? VolumeChanged;
+
+    private void Watch(MMDevice d)
+    {
+        try
+        {
+            string id = d.ID;
+            d.AudioEndpointVolume.OnVolumeNotification += _ => VolumeChanged?.Invoke(id);
+        }
+        catch { /* no volume control on this endpoint */ }
     }
 
     public IReadOnlyList<MMDevice> Inputs { get { lock (_gate) return _inputs.Values.ToList(); } }
@@ -76,7 +89,8 @@ public sealed class DeviceService : IMMNotificationClient, IDisposable
 
     public static string NameOf(MMDevice d)
     {
-        try { return d.FriendlyName; } catch { return d.ID; }
+        try { return d.FriendlyName; }
+        catch { try { return d.ID; } catch { return "(unavailable device)"; } }
     }
 
     public string GetDefaultInputId(Role role = Role.Communications)

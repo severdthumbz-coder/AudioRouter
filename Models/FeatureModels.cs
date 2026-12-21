@@ -8,6 +8,21 @@ public sealed class RememberedRoute
     public string DeviceId { get; set; } = "";
     /// <summary>Kept so the route can be re-matched by name if Windows gives the device a new id.</summary>
     public string DeviceName { get; set; } = "";
+    /// <summary>App volume 0-100 to restore when the app opens audio; null = leave it alone.</summary>
+    public double? Volume { get; set; }
+
+    /// <summary>"always plays on Headphones at 40% volume" for the Applications tab.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Summary
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (DeviceId.Length > 0) parts.Add("always plays on " + (DeviceName.Length > 0 ? DeviceName : "its chosen device"));
+            if (Volume is double v) parts.Add((parts.Count == 0 ? "always starts at " : "at ") + $"{v:0}% volume");
+            return string.Join(" ", parts);
+        }
+    }
 
     public RememberedRoute Clone() => (RememberedRoute)MemberwiseClone();
 }

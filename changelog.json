@@ -8,6 +8,40 @@
 {
   "builds": [
     {
+      "version": "1.0.0.6",
+      "date": "2026-12-20",
+      "title": "Audit fixes: stability, safe settings, full restore",
+      "inferred": false,
+      "revisions": [
+        {
+          "name": "Revision 1",
+          "summary": "Everything from the 1.0.0.5 audit: critical fixes, edge cases, layout, speed and four new features",
+          "inferred": false,
+          "features": [
+            "Fix: plugging or unplugging a device at the wrong moment could close AudioRouter; it now keeps running and retries",
+            "Fix: a crash while saving could wipe all settings; config.json is now written safely and the last good copy is kept as config.json.bak",
+            "Fix: apps that were closed before Exit & restore stayed on their device; they are now put back the next time they open audio",
+            "Fix: the browser bridge needed admin rights on some PCs; it now runs on its own small server",
+            "Fix: Mirror and Surround could build a feedback loop; setups that would loop are refused",
+            "Mirrored and surround speakers stay in sync without clicks (tiny automatic speed correction), and show buffer and dropouts",
+            "A mirror or surround whose source stops sending audio restarts once instead of looking like it's running",
+            "Sliders no longer jump back while you drag them; volume changes from keyboards and the Windows mixer show up instantly",
+            "Two identical devices with the same name are no longer mixed up in scenes, profiles and remembered routes",
+            "Starting AudioRouter again brings the running window forward instead of showing a message",
+            "Tabs moved to a side bar, the window fits small and high-DPI screens, and empty tabs say what to do",
+            "Applications tab: a banner when per-app routing isn't available, and a hint when an app needs pause/play to move",
+            "Uses much less CPU in the tray: meters pause, polling slows down, new apps are reported by Windows",
+            "New: Clear all app device overrides (Settings), like Windows' own reset",
+            "New: Export and import settings (Settings)",
+            "New: left-click the tray icon for a quick panel (output, scenes, mute); the tooltip shows the current output",
+            "New: remembered routes also remember each app's volume",
+            "Extension 1.0.1: choosing the system default device works, and captured tabs survive a browser service-worker restart",
+            "Unit tests for the routing graph, drift correction, settings file and speaker layouts (Tests folder)"
+          ]
+        }
+      ]
+    },
+    {
       "version": "1.0.0.4",
       "date": "2026-12-20",
       "title": "Surround, scenes, microphones and hotkeys",

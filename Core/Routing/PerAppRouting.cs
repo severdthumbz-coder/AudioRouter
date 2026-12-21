@@ -63,8 +63,11 @@ public sealed class PerAppRouting
     private delegate int SetFn(uint pid, int flow, int role, IntPtr h);
     private delegate int GetFn(uint pid, int flow, int role, out IntPtr h);
 
+    private delegate int ClearFn();
+
     private SetFn? _set;
     private GetFn? _get;
+    private ClearFn? _clear;
     private object? _keepAlive;
 
     public bool Available => _set != null && _get != null;
@@ -76,12 +79,14 @@ public sealed class PerAppRouting
         {
             var f = (IAudioPolicyConfigFactoryNew)obj;
             _set = f.SetPersistedDefaultAudioEndpoint; _get = f.GetPersistedDefaultAudioEndpoint;
+            _clear = f.ClearAllPersistedApplicationDefaultEndpoints;
         });
         if (!Available)
             TryBind(typeof(IAudioPolicyConfigFactoryLegacy).GUID, "Windows 10 1803-21H1", obj =>
             {
                 var f = (IAudioPolicyConfigFactoryLegacy)obj;
                 _set = f.SetPersistedDefaultAudioEndpoint; _get = f.GetPersistedDefaultAudioEndpoint;
+                _clear = f.ClearAllPersistedApplicationDefaultEndpoints;
             });
     }
 
@@ -97,7 +102,7 @@ public sealed class PerAppRouting
             _keepAlive = obj;
             Variant = label;
         }
-        catch { _set = null; _get = null; }
+        catch { _set = null; _get = null; _clear = null; }
         finally
         {
             if (factory != IntPtr.Zero) Marshal.Release(factory);
@@ -152,5 +157,13 @@ public sealed class PerAppRouting
         }
         catch { return false; }
         finally { if (h != IntPtr.Zero) WindowsDeleteString(h); }
+    }
+
+    /// <summary>Removes every app's device override, running or not (same as Windows' "reset all apps" button).</summary>
+    public bool ClearAll()
+    {
+        if (_clear == null) return false;
+        try { return _clear() >= 0; }
+        catch { return false; }
     }
 }

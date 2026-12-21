@@ -20,6 +20,10 @@ public sealed class SessionService
     /// <summary>A session we haven't seen before (used by launcher rules to route as soon as audio exists).</summary>
     public event Action<SessionItem>? SessionAppeared;
     public event Action<SessionItem, string>? RouteRequested;
+    /// <summary>Raised (COM thread) when Windows reports a new audio session on any device: refresh soon.</summary>
+    public event Action? SessionCreated;
+
+    private readonly HashSet<string> _watchedDevices = new();
 
     public SessionService(DeviceService devices, Func<uint, string?> getPersistedRoute)
     {
@@ -36,8 +40,13 @@ public sealed class SessionService
         {
             AudioSessionManager mgr;
             SessionCollection col;
-            try { mgr = dev.AudioSessionManager; mgr.RefreshSessions(); col = mgr.Sessions; }
+            string devId;
+            try { devId = dev.ID; mgr = dev.AudioSessionManager; mgr.RefreshSessions(); col = mgr.Sessions; }
             catch { continue; }
+            if (_watchedDevices.Add(devId))
+            {
+                try { mgr.OnSessionCreated += (_, _) => SessionCreated?.Invoke(); } catch { }
+            }
 
             string devName = DeviceService.NameOf(dev);
             int count;
@@ -47,26 +56,29 @@ public sealed class SessionService
             {
                 AudioSessionControl s;
                 try { s = col[i]; } catch { continue; }
+                bool keep = false;   // the collection hands out a fresh wrapper each time: release the ones we don't keep
                 try
                 {
                     if (s.State == AudioSessionState.AudioSessionStateExpired) continue;
 
-                    string key = dev.ID + "|" + s.GetSessionInstanceIdentifier;
+                    string key = devId + "|" + s.GetSessionInstanceIdentifier;
                     seen.Add(key);
 
                     if (_byKey.TryGetValue(key, out var existing))
                     {
-                        // refresh volatile fields
+                        // refresh volatile fields (skipped while the user is dragging this row's slider)
                         existing.SetFromEngine(Math.Round(s.SimpleAudioVolume.Volume * 100), s.SimpleAudioVolume.Mute, null, devName);
                         continue;
                     }
 
                     var item = Build(s, dev, devName, key, defaultId);
+                    keep = true;
                     _byKey[key] = item;
                     Sessions.Add(item);
                     SessionAppeared?.Invoke(item);
                 }
                 catch { /* session vanished between enumeration and read */ }
+                finally { if (!keep) { try { s.Dispose(); } catch { } } }
             }
         }
 

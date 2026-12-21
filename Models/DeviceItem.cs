@@ -10,6 +10,11 @@ public sealed class DeviceItem : ObservableObject
     private double _peak;
     private bool _isMirrorTarget;
     private bool _updating;
+    private long _userAt = long.MinValue / 2;   // Environment.TickCount64 of the last change the user made here
+
+    /// <summary>True for 1.5 s after the user moved a slider or toggled mute, so engine polling doesn't yank it back.</summary>
+    public bool UserIsAdjusting => Environment.TickCount64 - _userAt < 1500;
+    private void MarkUser() => _userAt = Environment.TickCount64;
     private double _balance;
     private bool _hasBalance;
     private int _mirrorDelayMs;
@@ -27,20 +32,20 @@ public sealed class DeviceItem : ObservableObject
     public double Volume
     {
         get => _volume;
-        set { if (Set(ref _volume, value) && !_updating) UserVolumeChanged?.Invoke(this); }
+        set { if (Set(ref _volume, value) && !_updating) { MarkUser(); UserVolumeChanged?.Invoke(this); } }
     }
 
     public bool IsMuted
     {
         get => _muted;
-        set { if (Set(ref _muted, value) && !_updating) UserMuteChanged?.Invoke(this); }
+        set { if (Set(ref _muted, value) && !_updating) { MarkUser(); UserMuteChanged?.Invoke(this); } }
     }
 
     /// <summary>-100 (left only) .. 0 (centered) .. +100 (right only). Stereo or wider devices only.</summary>
     public double Balance
     {
         get => _balance;
-        set { if (Set(ref _balance, value) && !_updating) UserBalanceChanged?.Invoke(this); }
+        set { if (Set(ref _balance, value) && !_updating) { MarkUser(); UserBalanceChanged?.Invoke(this); } }
     }
     public bool HasBalance { get => _hasBalance; set => Set(ref _hasBalance, value); }
 
@@ -62,8 +67,9 @@ public sealed class DeviceItem : ObservableObject
         _updating = true;
         try
         {
-            Volume = volume; IsMuted = muted;
             HasBalance = balance != null;
+            if (UserIsAdjusting) return;   // the user is dragging: their value wins
+            Volume = volume; IsMuted = muted;
             if (balance != null) Balance = balance.Value;
         }
         finally { _updating = false; }

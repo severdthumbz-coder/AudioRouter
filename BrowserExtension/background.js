@@ -138,6 +138,10 @@ chrome.alarms.create("reconnect", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === "reconnect") { connect(); if (ws && ws.readyState === WebSocket.OPEN) sendTabs(); }
 });
+// A restarted service worker starts with an empty `captured`: ask a running offscreen page for the real state.
+chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })
+  .then((ctx) => { if (ctx.length) chrome.runtime.sendMessage({ target: "offscreen", type: "report" }).catch(() => {}); })
+  .catch(() => {});
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
 connect();

@@ -11,19 +11,25 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 ```
 
 Output: `publish\AudioRouter.exe` plus the `publish\BrowserExtension\` folder. Keep them together.
-`config.json`, `routing-restore.json` and `crash.log` are written next to the exe (never %AppData%). No admin rights needed.
+`config.json` (plus `config.json.bak`, the previous good copy), `routing-restore.json` and `crash.log` are written next to
+the exe (never %AppData%). No admin rights needed. If `config.json` can't be read at start, it is kept as
+`config.json.broken-<time>` and the `.bak` copy is loaded.
 Do not enable trimming (COM interop + WPF binding use reflection). Optional switch: `--tray` starts hidden.
 
 ## Project layout
 
 ```
-Core/AudioEngine   DeviceService (enumerate, vol/mute, hot-plug), SessionService (IAudioSessionManager2 + meters),
-                   LoopbackMirror (capture-and-forward), TestPlayer + ChimeProvider, OutputChain, ProcessUtil
+Core/AudioEngine   DeviceService (enumerate, vol/mute, hot-plug, volume notifications), SessionService (IAudioSessionManager2
+                   + meters + new-session notifications), LoopbackMirror (capture-and-forward), SurroundEngine,
+                   DriftCompensator (clock-drift correction), RouteGraph (feedback-loop check), TestPlayer + ChimeProvider,
+                   OutputChain, ProcessUtil
 Core/Routing       PolicyConfigInterop (IPolicyConfig: system default), PerAppRouting (IAudioPolicyConfigFactory),
                    RoutingManager (originals, journal, launch rules, ResetAll), AppLauncher
 Core/BrowserBridge BrowserBridgeServer (loopback WebSocket), MediaSessionReader (SMTC)
 Models             DeviceItem, SessionItem, AppConfig/AppProfile, BrowserModels
-UI/Views           MainWindow.xaml(.cs)      UI/ViewModels MainViewModel, RelayCommand      UI/TrayService
+UI/Views           MainWindow.xaml(.cs), QuickPanel (tray left-click)      UI/TrayService
+UI/ViewModels      MainViewModel (partial: .Features, .Mirror, .Profiles, .Browser, .ChannelTest), RelayCommand
+Tests              xUnit tests for the pure logic (Windows: dotnet test Tests/AudioRouter.Tests/AudioRouter.Tests.csproj)
 BrowserExtension   MV3 extension (background, offscreen, popup, options)
 Onboarding         Onboarding kit: guided tour, hint markers, legend (tour text in UI/OnboardingContent.cs)
 ```
@@ -41,17 +47,22 @@ Tray icon uses WinForms `NotifyIcon` (`UseWindowsForms`), nothing else from WinF
 * **System default switching**: `IPolicyConfig.SetDefaultEndpoint` (all three roles).
 * **Multi-device output**: Core Audio gives a stream one endpoint, so a source endpoint is captured with WASAPI loopback
   and replayed into extra endpoints (resampled/channel-mapped to each mix format). The buffer selector (20/50/100/200 ms)
-  sets target latency; backlog beyond ~3x is dropped to bound drift. Loopback is per DEVICE: to mirror one app, route that
-  app to a spare device/virtual cable and mirror that device. Feedback loops (a device that is both source and target) are refused.
-* **Restore**: originals of every default and every per-app endpoint are recorded before the first change, restored on
+  sets target latency. Each target plays up to 0.2% faster or slower to hold its queue at that level (DriftCompensator),
+  so differing sound-card clocks cause neither clicks nor creeping latency; a large backlog is still dropped as a safety net. Loopback is per DEVICE: to mirror one app, route that
+  app to a spare device/virtual cable and mirror that device. Feedback loops are refused, including loops that go through the Surround tab (RouteGraph).
+* **Restore**: originals of every default and every per-app endpoint are recorded before the first change (per-app ones by
+  exe path, because that is how Windows stores them), restored on
   Exit & Restore, tray exit, "Reset all", logoff, `DispatcherUnhandledException`, `AppDomain.UnhandledException`
   and `ProcessExit`. A `routing-restore.json` journal is replayed at next start if the process was killed hard.
+  An app that is closed at restore time can't be reached by process id, so its original is kept in the journal and put
+  back the next time it opens audio. Settings > "Clear all app device overrides" resets every app at once, running or not.
   Mute/volume changes are NOT auto-reverted (they are deliberate user actions).
 * **Browser tabs**: Windows only shows per-process sessions, so tabs often share one row. Tab titles come from SMTC and,
   precisely, from the extension. Extension: `chrome.tabs` reports audible tabs; mute is `tabs.update({muted})`;
   routing = `tabCapture` -> offscreen document -> `<audio>.setSinkId()`. Chrome requires the user to click the extension
   on the tab once to capture it, and device names appear only after "Grant device names" in Options.
-  The WebSocket (127.0.0.1 only) accepts only `chrome-extension://` origins that present the token from the app.
+  The WebSocket (127.0.0.1 only, a plain TcpListener so no http.sys URL reservation or admin rights) accepts only
+  `chrome-extension://` origins that present the token from the app within 5 seconds, at most 8 connections.
 
 ## Extension setup
 

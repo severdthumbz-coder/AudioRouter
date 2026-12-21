@@ -32,6 +32,7 @@ public sealed class SurroundEngine : IDisposable
         public string Id = "";
         public MMDevice Device = null!;
         public BufferedWaveProvider Buffer = null!;
+        public DriftCompensator Comp = null!;
         public WasapiOut Out = null!;
         public Feed[] Feeds = Array.Empty<Feed>();
         public float[] Mix = Array.Empty<float>();
@@ -55,6 +56,19 @@ public sealed class SurroundEngine : IDisposable
 
     /// <summary>Raised (any thread) when capture or a target dies.</summary>
     public event Action<string>? Faulted;
+    /// <summary>Raised (any thread) when the loopback capture stopped with an error: surround is silent now.</summary>
+    public event Action? CaptureLost;
+
+    /// <summary>Average queued audio per speaker device (ms) and the total number of dropouts since start.</summary>
+    public (int LatencyMs, long Dropouts) Health
+    {
+        get
+        {
+            var outs = _outputs;
+            if (outs.Length == 0) return (0, 0);
+            return ((int)outs.Average(o => o.Buffer.BufferedBytes / (double)_bytesPerMs), outs.Sum(o => o.Comp.Underruns));
+        }
+    }
 
     public SurroundEngine(DeviceService devices) => _devices = devices;
 
@@ -103,7 +117,9 @@ public sealed class SurroundEngine : IDisposable
                     ReadFully = true
                 };
                 o.Out = new WasapiOut(o.Device, AudioClientShareMode.Shared, true, _bufferMs);
-                o.Out.Init(OutputChain.ForDevice(o.Buffer.ToSampleProvider(), o.Device));
+                int targetBytes = _bufferMs * _bytesPerMs;
+                o.Comp = new DriftCompensator(o.Buffer, () => targetBytes);
+                o.Out.Init(OutputChain.ForDevice(o.Comp, o.Device));
                 var captured = o;
                 o.Out.PlaybackStopped += (_, e) => { if (e.Exception != null) Drop(captured, "a surround speaker stopped: " + e.Exception.Message); };
                 outs.Add(o);
@@ -119,7 +135,12 @@ public sealed class SurroundEngine : IDisposable
         if (_outputs.Length == 0) throw new InvalidOperationException("no speaker positions are assigned to a device other than the source");
 
         _capture.DataAvailable += OnData;
-        _capture.RecordingStopped += (_, e) => { if (e.Exception != null) Faulted?.Invoke("surround capture stopped: " + e.Exception.Message); };
+        _capture.RecordingStopped += (_, e) =>
+        {
+            if (e.Exception == null) return;
+            Faulted?.Invoke("surround capture stopped: " + e.Exception.Message);
+            CaptureLost?.Invoke();
+        };
         foreach (var o in _outputs) o.Out.Play();
         _capture.StartRecording();
     }
@@ -162,7 +183,7 @@ public sealed class SurroundEngine : IDisposable
                 o.Buffer.AddSamples(o.Bytes, 0, frames * 8);
 
                 int target = _bufferMs * _bytesPerMs;
-                int cap = target + (_bufferMs * 2 + 30) * _bytesPerMs;
+                int cap = target + (_bufferMs * 4 + 100) * _bytesPerMs;   // safety net; drift is handled by Comp
                 int buffered = o.Buffer.BufferedBytes;
                 if (buffered > cap) Discard(o.Buffer, (buffered - target) / 8 * 8);
             }

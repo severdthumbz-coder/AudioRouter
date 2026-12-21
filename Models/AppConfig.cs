@@ -75,14 +75,15 @@ public sealed class AppConfig
 
     public static AppConfig Load()
     {
-        AppConfig cfg;
-        try
+        var cfg = TryRead(ConfigPath);
+        if (cfg == null && File.Exists(ConfigPath))
         {
-            cfg = File.Exists(ConfigPath)
-                ? JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(ConfigPath), Json) ?? new AppConfig()
-                : new AppConfig();
+            // Keep the unreadable file for the user instead of overwriting it, then fall back to the last good copy.
+            try { File.Copy(ConfigPath, $"{ConfigPath}.broken-{DateTime.Now:yyyyMMdd-HHmmss}"); } catch { }
+            cfg = TryRead(ConfigPath + ".bak");
+            LoadedFromBackup = cfg != null;
         }
-        catch { cfg = new AppConfig(); }
+        cfg ??= new AppConfig();
 
         if (string.IsNullOrWhiteSpace(cfg.BridgeToken))
         {
@@ -92,9 +93,41 @@ public sealed class AppConfig
         return cfg;
     }
 
-    public void Save()
+    /// <summary>True when config.json was unreadable at start and the settings came from config.json.bak.</summary>
+    [JsonIgnore] public static bool LoadedFromBackup { get; private set; }
+
+    /// <summary>Reads a config file; null if it is missing or isn't valid AudioRouter settings.</summary>
+    public static AppConfig? TryRead(string path)
     {
-        try { File.WriteAllText(ConfigPath, JsonSerializer.Serialize(this, Json)); }
-        catch { /* read-only location: running portable from a locked folder; ignore */ }
+        try { return File.Exists(path) ? JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path), Json) : null; }
+        catch { return null; }
+    }
+
+    /// <summary>Writes to a temp file first and swaps it in, keeping the previous file as config.json.bak,
+    /// so a crash or power loss mid-save can never leave a half-written config.</summary>
+    public void Save() => SaveTo(ConfigPath, keepBackup: true);
+
+    public bool SaveTo(string path, bool keepBackup = false)
+    {
+        string tmp = path + ".tmp";
+        try
+        {
+            File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
+            if (!File.Exists(path)) { File.Move(tmp, path); return true; }
+            if (!keepBackup) { File.Move(tmp, path, overwrite: true); return true; }
+            try { File.Replace(tmp, path, path + ".bak", ignoreMetadataErrors: true); }
+            catch (IOException)
+            {
+                // Some USB sticks and network drives don't support Replace: copy over instead.
+                File.Copy(path, path + ".bak", overwrite: true);
+                File.Move(tmp, path, overwrite: true);
+            }
+            return true;
+        }
+        catch
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            return false;   // read-only location: running portable from a locked folder
+        }
     }
 }

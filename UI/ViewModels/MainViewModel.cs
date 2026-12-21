@@ -28,7 +28,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly Dispatcher _ui = Application.Current.Dispatcher;
     private readonly DispatcherTimer _meterTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
-    private readonly DispatcherTimer _sessionTimer = new() { Interval = TimeSpan.FromMilliseconds(700) };
+    // New apps are reported by Windows (SessionCreated); this poll only picks up app volume changes and stragglers.
+    private readonly DispatcherTimer _sessionTimer = new() { Interval = VisiblePoll };
+    private static readonly TimeSpan VisiblePoll = TimeSpan.FromMilliseconds(1000), HiddenPoll = TimeSpan.FromSeconds(4);
+    private readonly DispatcherTimer _sessionSoon = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private int _hotplugRetries, _sessionTicks;
+    private bool _windowVisible = true;
     private readonly DispatcherTimer _hotplugTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private readonly DispatcherTimer _mediaTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -46,6 +51,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<DeviceItem> DeviceList { get; } = new();
     public ObservableCollection<DeviceChoice> OutputChoices { get; } = new();
     public ObservableCollection<SessionItem> Sessions => SessionSvc.Sessions;
+    public bool HasSessions => SessionSvc.Sessions.Count > 0;
+    public bool HasBrowserSessions => SessionSvc.Sessions.Any(x => x.IsBrowser);
+    public bool PerAppAvailable => Routing.PerAppAvailable;
+
+    private string _currentOutputName = "";
+    /// <summary>Name of the Windows default output (tray tooltip).</summary>
+    public string CurrentOutputName { get => _currentOutputName; private set => Set(ref _currentOutputName, value); }
     public ICollectionView BrowserSessions { get; }
     public ObservableCollection<AppProfile> Profiles { get; } = new();
     public ObservableCollection<ProfileExtra> ProfileExtras { get; } = new();
@@ -243,7 +255,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SelectedTab = TabMirror;
             StatusText = $"Mirror source set to the device {s.Name} plays on. Tick targets and press Start.";
         });
-        StartMirrorCommand = new RelayCommand(StartMirror);
+        StartMirrorCommand = new RelayCommand(() => { if (MirrorSource != null) _mirrorRetried.Remove(MirrorSource.Id); StartMirror(); });
         StopMirrorCommand = new RelayCommand(() =>
         {
             if (MirrorSource != null) Mirror.Stop(MirrorSource.Id);
@@ -319,11 +331,35 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         });
 
         // engine wiring
+        RelayCommand.ErrorSink = msg =>
+        {
+            StatusText = msg;
+            if (!_windowVisible) Notify?.Invoke(msg);
+        };
         SessionSvc.RouteRequested += OnRouteRequested;
         SessionSvc.SessionAppeared += OnSessionAppeared;
+        SessionSvc.Sessions.CollectionChanged += (_, _) => { Raise(nameof(HasSessions)); Raise(nameof(HasBrowserSessions)); };
+        SessionSvc.SessionCreated += () => _ui.InvokeAsync(() => { _sessionSoon.Stop(); _sessionSoon.Start(); });
+        _sessionSoon.Tick += (_, _) => { _sessionSoon.Stop(); try { SessionSvc.Refresh(); } catch { } };
         Mirror.Status += msg => _ui.InvokeAsync(() => { MirrorStatus = msg; StatusText = msg; Raise(nameof(IsMirrorRunning)); });
+        Mirror.CaptureLost += src => _ui.InvokeAsync(() => OnMirrorCaptureLost(src));
+        Mirror.OtherRoutes = () => _surround == null
+            ? Array.Empty<(string, IEnumerable<string>)>()
+            : new[] { (_surround.SourceId, (IEnumerable<string>)_surround.TargetIds) };
         Devices.DevicesChanged += () => _ui.InvokeAsync(() => { _hotplugTimer.Stop(); _hotplugTimer.Start(); });
-        _hotplugTimer.Tick += (_, _) => { _hotplugTimer.Stop(); OnHotplug(); };
+        Devices.VolumeChanged += id => _ui.InvokeAsync(() => OnDeviceVolumeChanged(id));
+        _hotplugTimer.Tick += (_, _) =>
+        {
+            _hotplugTimer.Stop();
+            try { OnHotplug(); _hotplugRetries = 0; }
+            catch (Exception ex)
+            {
+                // Windows is often mid-change; the device list settles within a second.
+                Debug.WriteLine(ex);
+                if (++_hotplugRetries <= 3) _hotplugTimer.Start();
+                else { _hotplugRetries = 0; StatusText = "Couldn't read the new device list. Replug the device or restart AudioRouter."; }
+            }
+        };
 
         RefreshDevices();
         MirrorSource = DeviceList.FirstOrDefault(d => d.IsDefault) ?? DeviceList.FirstOrDefault();
@@ -333,7 +369,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _meterTimer.Tick += (_, _) => TickMeters();
         _sessionTimer.Tick += (_, _) => TickSessions();
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };
-        _mediaTimer.Tick += async (_, _) => await RefreshMedia();
+        _mediaTimer.Tick += async (_, _) =>
+        {
+            // Only the Browser tab shows media sessions: don't ask Windows for them otherwise.
+            if (_windowVisible && SelectedTab == TabBrowser) await RefreshMedia();
+        };
         _meterTimer.Start(); _sessionTimer.Start(); _mediaTimer.Start();
 
         if (config.BridgeEnabled)
@@ -367,14 +407,50 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             SessionSvc.Refresh();
-            // pick up external volume/mute changes (hardware keys, Windows mixer)
-            foreach (var d in DeviceList)
-                if (Devices.Get(d.Id) is { } dev && Devices.TryReadVolume(dev, out var v, out var m)) d.SetFromEngine(v, m, Devices.ReadBalance(dev));
-            SyncInputVolumes();
+            // Device volume/mute changes arrive as notifications (OnDeviceVolumeChanged). This slow re-read is only a
+            // safety net in case a driver doesn't send them.
+            if (++_sessionTicks % 10 == 0)
+            {
+                foreach (var d in DeviceList)
+                    if (Devices.Get(d.Id) is { } dev && Devices.TryReadVolume(dev, out var v, out var m)) d.SetFromEngine(v, m, Devices.ReadBalance(dev));
+                SyncInputVolumes();
+            }
             SyncMaster();
+            UpdateEngineHealth();
             Raise(nameof(BridgeStatus));
         }
         catch { }
+    }
+
+    /// <summary>A device's volume, mute or balance changed outside AudioRouter (keyboard keys, Windows mixer).</summary>
+    private void OnDeviceVolumeChanged(string id)
+    {
+        if (_disposed) return;
+        var item = DeviceList.FirstOrDefault(d => d.Id == id) ?? InputList.FirstOrDefault(d => d.Id == id);
+        if (item == null || Devices.Get(id) is not { } dev || !Devices.TryReadVolume(dev, out var v, out var m)) return;
+        item.SetFromEngine(v, m, InputList.Contains(item) ? null : Devices.ReadBalance(dev));
+        if (item.IsDefault && !InputList.Contains(item)) SyncMaster();
+    }
+
+    /// <summary>Called by the window: meters and polling slow down or stop while AudioRouter sits in the tray.</summary>
+    public void SetWindowVisible(bool visible)
+    {
+        if (_windowVisible == visible) return;
+        _windowVisible = visible;
+        _sessionTimer.Interval = visible ? VisiblePoll : HiddenPoll;
+        if (visible)
+        {
+            _meterTimer.Start();
+            if (SelectedTab == TabMics) OnTabChanged();
+            if (SelectedTab == TabBrowser) _ = RefreshMedia();
+        }
+        else
+        {
+            _meterTimer.Stop();
+            foreach (var d in DeviceList) d.Peak = 0;
+            foreach (var x in Sessions) x.Peak = 0;
+            if (_inputMeter?.Running == true) { _inputMeter.Stop(); foreach (var i in InputList) i.Peak = 0; }
+        }
     }
 
     private void SyncMaster()
@@ -425,6 +501,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (Devices.TryReadVolume(d, out var v, out var m)) item.SetFromEngine(v, m, Devices.ReadBalance(d));
         }
 
+        CurrentOutputName = DeviceList.FirstOrDefault(i => i.IsDefault)?.Name ?? "";
+
         if (ChannelTestDevice == null || !DeviceList.Contains(ChannelTestDevice))
             ChannelTestDevice = DeviceList.FirstOrDefault(i => i.IsDefault) ?? DeviceList.FirstOrDefault();
 
@@ -447,20 +525,50 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void OnRouteRequested(SessionItem s, string target)
     {
         if (!Routing.PerAppAvailable) { StatusText = "Per-app routing is not available on this Windows build."; return; }
-        bool ok = Routing.RouteProcess(s.Pid, target);
+        bool ok = Routing.RouteProcess(s.Pid, s.ExePath, target);
         SessionSvc.ReflectRoute(s.Pid, target);
         if (ok) Remember(s, target);
         StatusText = ok ? $"{s.Name} -> {NameOfDevice(target)}" : $"Could not route {s.Name} (process may be elevated or protected).";
+        if (ok) VerifyRouteLater(s.Pid, s.Name, target);
+    }
+
+    /// <summary>Many apps only move after they reopen their audio stream. Two seconds after a route change, say so if
+    /// the app still has no session on the new device.</summary>
+    private void VerifyRouteLater(uint pid, string name, string target)
+    {
+        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        t.Tick += (_, _) =>
+        {
+            t.Stop();
+            if (_disposed) return;
+            try
+            {
+                SessionSvc.Refresh();
+                string dev = string.IsNullOrEmpty(target) ? Devices.GetDefaultId() : target;
+                var mine = Sessions.Where(x => x.Pid == pid).ToList();
+                if (mine.Count > 0 && mine.All(x => x.SourceDeviceId != dev))
+                    StatusText = $"{name} is set to {NameOfDevice(target)} but is still playing on its old device. Pause and play in {name} (or restart it) to move it.";
+            }
+            catch { }
+        };
+        t.Start();
     }
 
     private void OnSessionAppeared(SessionItem s)
     {
         if (s.IsSystemSounds) return;
+        s.UserVolumeChanged += RememberVolumeSoon;
+        // An app we couldn't put back while it was closed (after Exit & restore or a crash) is restored first.
+        if (Routing.RestorePending(s.Pid, s.ExePath, out var back))
+        {
+            SessionSvc.ReflectRoute(s.Pid, back);
+            StatusText = $"{s.Name}: device restored to {NameOfDevice(back)}.";
+        }
         var rule = Routing.MatchRule(s.ExePath);
         if (rule == null) { ApplyRemembered(s); return; }
         if (!Routing.MarkRuleRouted(s.Pid)) return;
 
-        if (Routing.RouteProcess(s.Pid, rule.TargetId))
+        if (Routing.RouteProcess(s.Pid, s.ExePath, rule.TargetId))
         {
             SessionSvc.ReflectRoute(s.Pid, rule.TargetId);
             StatusText = $"{s.Name} started: routed to {NameOfDevice(rule.TargetId)}.";
@@ -497,195 +605,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         StatusText = n > 0 ? $"Playing test sound on {n} device(s) ({label})." : "Could not start playback on that device.";
     }
 
-    // ---- channel test -------------------------------------------------------------------------------
-
-    /// <summary>Index of the Channel test tab in MainWindow.xaml.</summary>
-    public const int ChannelTestTab = TabChannel;
-
-    private void LoadChannels()
-    {
-        _channelRun++;
-        TestChannels.Clear();
-        if (ChannelTestDevice == null) { ChannelLayoutText = "No output device."; return; }
-
-        var layout = Tester.GetLayout(ChannelTestDevice.Id);
-        foreach (var c in layout)
-            TestChannels.Add(new ChannelItem { Index = c.Index, Name = c.Name, Short = c.Short, IsLfe = c.IsLfe, IsSelected = true });
-
-        ChannelLayoutText = layout.Count switch
-        {
-            0 => "Could not read this device's channels.",
-            1 => "Mono (1 channel)",
-            2 => "Stereo (2 channels). Center plays on both speakers at once (phantom center).",
-            6 => "5.1 surround (6 channels)",
-            8 => "7.1 surround (8 channels)",
-            var n => $"{n} channels"
-        };
-    }
-
-    private void ApplyChannelPreset(string preset)
-    {
-        bool hasCenter = TestChannels.Any(c => c.Short == "C");
-        foreach (var c in TestChannels)
-        {
-            c.IsSelected = preset switch
-            {
-                "Left" => c.Short is "FL" or "M",
-                "Right" => c.Short is "FR" or "M",
-                // a real center speaker if there is one, otherwise both front speakers (phantom center)
-                "Center" => hasCenter ? c.Short is "C" : c.Short is "FL" or "FR" or "M",
-                "All" => true,
-                _ => false
-            };
-        }
-    }
-
-    private void PlayChannels(bool oneByOne)
-    {
-        var device = ChannelTestDevice;
-        var picked = TestChannels.Where(c => c.IsSelected).ToList();
-        if (device == null) { ChannelStatus = "Choose a device first."; return; }
-        if (picked.Count == 0) { ChannelStatus = "Tick at least one channel (or use a preset)."; return; }
-
-        int run = ++_channelRun;
-        foreach (var c in TestChannels) c.IsPlaying = false;
-
-        void OnChannel(int ch) => _ui.InvokeAsync(() =>
-        {
-            if (run != _channelRun) return;
-            if (ch < 0)
-            {
-                foreach (var c in TestChannels) c.IsPlaying = false;
-                ChannelStatus = "Channel test finished.";
-                return;
-            }
-            foreach (var c in TestChannels) c.IsPlaying = oneByOne ? c.Index == ch : c.IsSelected;
-            var now = TestChannels.FirstOrDefault(c => c.Index == ch);
-            ChannelStatus = oneByOne && now != null ? $"Now playing: {now.Name}" : $"Playing {picked.Count} channel(s) together";
-        });
-
-        bool ok = Tester.PlayChannels(device.Id, picked.Select(c => c.Index), oneByOne, ChannelRepeat,
-                                      (TestSignal)SelectedSignal, ChannelLevel / 100.0, OnChannel);
-        if (!ok) { ChannelStatus = "Could not start playback on that device."; return; }
-        if (!oneByOne)
-        {
-            foreach (var c in picked) c.IsPlaying = true;
-            ChannelStatus = "Playing together: " + string.Join(" + ", picked.Select(c => c.Short));
-        }
-        else ChannelStatus = "Playing each channel in turn...";
-        StatusText = $"Channel test on {device.Name}.";
-    }
-
-    // ---- mirror -------------------------------------------------------------------------------------
-
-    private void StartMirror()
-    {
-        if (MirrorSource == null) { MirrorStatus = "Choose a source device."; return; }
-        var targets = DeviceList.Where(d => d.IsMirrorTarget && d.Id != MirrorSource.Id).Select(d => d.Id).ToList();
-        Mirror.StartOrUpdate(MirrorSource.Id, targets, SelectedBuffer, MirrorDelays());
-        Raise(nameof(IsMirrorRunning));
-    }
-
-    // ---- launcher ------------------------------------------------------------------------------------
-
-    private string ResolveProfileTarget(AppProfile p)
-    {
-        if (string.IsNullOrEmpty(p.TargetDeviceId)) return "";
-        if (DeviceList.Any(d => d.Id == p.TargetDeviceId)) return p.TargetDeviceId;
-        return DeviceList.FirstOrDefault(d => d.Name == p.TargetDeviceName)?.Id ?? "";
-    }
-
-    private void LaunchProfile(AppProfile? p)
-    {
-        if (p == null) return;
-        string target = ResolveProfileTarget(p);
-        p.TargetDeviceName = NameOfDevice(target);
-        var extras = p.ExtraDeviceIds.Where(id => DeviceList.Any(d => d.Id == id)).ToList();
-        Routing.AddRule(new RoutingRule(p.ExePath, target, extras, p.AlsoMirror, p.BufferMs));
-
-        // If the app is already producing audio, apply immediately.
-        foreach (var s in Sessions.Where(x => ProcessUtil.SamePath(x.ExePath, p.ExePath)).ToList()) OnSessionAppeared(s);
-
-        AppLauncher.Launch(p);
-        StatusText = $"Launched {p.Name}; it will be routed to {NameOfDevice(target)} when it opens an audio session.";
-        SaveNow();
-    }
-
-    private void RebuildProfileExtras()
-    {
-        ProfileExtras.Clear();
-        if (SelectedProfile == null) return;
-        foreach (var d in DeviceList)
-        {
-            var x = new ProfileExtra { Id = d.Id, Name = d.Name };
-            x.SetSilently(SelectedProfile.ExtraDeviceIds.Contains(d.Id));
-            x.Toggled += e =>
-            {
-                if (SelectedProfile == null) return;
-                SelectedProfile.ExtraDeviceIds.RemoveAll(i => i == e.Id);
-                if (e.IsChecked) SelectedProfile.ExtraDeviceIds.Add(e.Id);
-                ScheduleSave();
-            };
-            ProfileExtras.Add(x);
-        }
-    }
-
-    private void HookProfile(AppProfile p) => p.PropertyChanged += (_, _) => ScheduleSave();
-
-    // ---- browser ----------------------------------------------------------------------------------------
-
-    private void SyncBrowser()
-    {
-        if (Bridge == null) return;
-        _syncingTabs = true;
-        try
-        {
-            var incoming = Bridge.Tabs;
-            string K(string c, int t) => c + ":" + t;
-            var keys = incoming.Select(t => K(t.ConnectionId, t.TabId)).ToHashSet();
-            foreach (var gone in BrowserTabs.Where(t => !keys.Contains(K(t.ConnectionId, t.TabId))).ToList()) BrowserTabs.Remove(gone);
-
-            foreach (var t in incoming)
-            {
-                var item = BrowserTabs.FirstOrDefault(x => x.ConnectionId == t.ConnectionId && x.TabId == t.TabId);
-                if (item == null)
-                {
-                    item = new BrowserTabItem { ConnectionId = t.ConnectionId, TabId = t.TabId, Browser = t.Browser };
-                    item.PropertyChanged += OnTabPropertyChanged;
-                    BrowserTabs.Add(item);
-                }
-                item.Title = t.Title; item.Audible = t.Audible; item.Muted = t.Muted; item.Captured = t.Captured; item.Sink = t.Sink;
-            }
-
-            var sinks = Bridge.Sinks;
-            foreach (var s in BrowserSinks.Where(s => !sinks.Contains(s)).ToList()) BrowserSinks.Remove(s);
-            foreach (var s in sinks) if (!BrowserSinks.Contains(s)) BrowserSinks.Add(s);
-        }
-        finally { _syncingTabs = false; }
-        Raise(nameof(BridgeStatus));
-    }
-
-    private void OnTabPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (_syncingTabs || e.PropertyName != nameof(BrowserTabItem.Sink)) return;
-        if (sender is BrowserTabItem t && t.Captured && !string.IsNullOrEmpty(t.Sink) && Bridge != null)
-            _ = Bridge.SetTabSink(t.ConnectionId, t.TabId, t.Sink);
-    }
-
-    private async Task RefreshMedia()
-    {
-        if (_mediaBusy || _disposed) return;
-        _mediaBusy = true;
-        try
-        {
-            var list = await MediaSessionReader.ReadAsync();
-            MediaSessions.Clear();
-            foreach (var m in list) MediaSessions.Add(m);
-        }
-        catch { }
-        finally { _mediaBusy = false; }
-    }
-
     // ---- persistence & shutdown ------------------------------------------------------------------------------
 
     public void ScheduleSave() { _saveTimer.Stop(); _saveTimer.Start(); }
@@ -707,9 +626,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try { Mirror.StopAll(); } catch { }
         try { DisposeFeatures(); } catch { }
         try { Tester.Dispose(); } catch { }
-        foreach (var t in new[] { _meterTimer, _sessionTimer, _hotplugTimer, _mediaTimer, _saveTimer })
+        foreach (var t in new[] { _meterTimer, _sessionTimer, _sessionSoon, _hotplugTimer, _mediaTimer, _saveTimer })
         { try { t.Stop(); } catch { } }
-        try { SaveNow(); } catch { }
+        try { if (_volumeToRemember.Count > 0) FlushRememberedVolumes(); } catch { }
+        try { if (_importing != null) _importing.Save(); else SaveNow(); } catch { }
         try { Bridge?.Dispose(); } catch { }
         try { SessionSvc.Clear(); } catch { }
         try { Devices.Dispose(); } catch { }

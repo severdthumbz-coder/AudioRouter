@@ -14,6 +14,7 @@ public sealed class MirrorSession : IDisposable
         public string Id = "";
         public MMDevice Device = null!;
         public BufferedWaveProvider Buffer = null!;
+        public DriftCompensator Comp = null!;
         public WasapiOut Out = null!;
         public int DelayMs;
         public int DelayBytes;
@@ -35,6 +36,20 @@ public sealed class MirrorSession : IDisposable
 
     /// <summary>Raised (any thread) when capture or a target dies, e.g. the device was unplugged.</summary>
     public event Action<MirrorSession, string>? Faulted;
+    /// <summary>Raised (any thread) when the loopback capture itself stopped with an error: nothing is mirrored any more.</summary>
+    public event Action<MirrorSession>? CaptureLost;
+
+    /// <summary>Average queued audio per target (ms) and the total number of dropouts since start.</summary>
+    public (int LatencyMs, long Dropouts) Health
+    {
+        get
+        {
+            var outs = _outputs;
+            if (outs.Length == 0) return (0, 0);
+            int ms = (int)outs.Average(o => o.Buffer.BufferedBytes / (double)_bytesPerMs) ;
+            return (ms, outs.Sum(o => o.Comp.Underruns));
+        }
+    }
 
     public MirrorSession(DeviceService devices) => _devices = devices;
 
@@ -65,7 +80,9 @@ public sealed class MirrorSession : IDisposable
                     ReadFully = true               // underrun => silence instead of stopping
                 };
                 o.Out = new WasapiOut(o.Device, AudioClientShareMode.Shared, true, _bufferMs);
-                o.Out.Init(OutputChain.ForDevice(o.Buffer.ToSampleProvider(), o.Device));
+                int targetBytes = o.DelayBytes + _bufferMs * _bytesPerMs;
+                o.Comp = new DriftCompensator(o.Buffer, () => targetBytes);
+                o.Out.Init(OutputChain.ForDevice(o.Comp, o.Device));
                 if (o.DelayBytes > 0) o.Buffer.AddSamples(new byte[o.DelayBytes], 0, o.DelayBytes);   // the delay = silence queued up front
                 var captured = o;
                 o.Out.PlaybackStopped += (_, e) =>
@@ -86,7 +103,9 @@ public sealed class MirrorSession : IDisposable
         _capture.DataAvailable += OnData;
         _capture.RecordingStopped += (_, e) =>
         {
-            if (e.Exception != null) Faulted?.Invoke(this, "capture stopped: " + e.Exception.Message);
+            if (e.Exception == null) return;
+            Faulted?.Invoke(this, "capture stopped: " + e.Exception.Message);
+            CaptureLost?.Invoke(this);
         };
 
         foreach (var o in _outputs) o.Out.Play();
@@ -101,10 +120,10 @@ public sealed class MirrorSession : IDisposable
             try
             {
                 o.Buffer.AddSamples(e.Buffer, 0, e.BytesRecorded);
-                // Keep latency bounded: if a target's clock runs slower, drop the backlog (but keep its delay)
-                // instead of drifting further and further behind.
+                // The drift compensator keeps each queue near its target. This is only the safety net for big jumps
+                // (a device that stalled for a moment): drop the backlog but keep the delay.
                 int target = o.DelayBytes + _bufferMs * _bytesPerMs;
-                int cap = target + (_bufferMs * 2 + 30) * _bytesPerMs;
+                int cap = target + (_bufferMs * 4 + 100) * _bytesPerMs;
                 int buffered = o.Buffer.BufferedBytes;
                 if (buffered > cap) Discard(o.Buffer, Align(buffered - target));
             }
@@ -155,8 +174,17 @@ public sealed class MirrorManager : IDisposable
     private readonly Dictionary<string, MirrorSession> _sessions = new();
 
     public event Action<string>? Status;
+    /// <summary>Raised (any thread) with the source id when a mirror's capture died. Call <see cref="Restart"/> on the UI thread.</summary>
+    public event Action<string>? CaptureLost;
+
+    /// <summary>Other running source -> target links (Surround), so a mirror can't close a feedback loop with them.</summary>
+    public Func<IEnumerable<(string Source, IEnumerable<string> Targets)>>? OtherRoutes { get; set; }
 
     public MirrorManager(DeviceService devices) => _devices = devices;
+
+    /// <summary>Health of the mirror from <paramref name="sourceId"/>, null when it isn't running.</summary>
+    public (int LatencyMs, long Dropouts)? HealthOf(string sourceId) =>
+        _sessions.TryGetValue(sourceId, out var s) ? s.Health : null;
 
     public bool IsRunning(string sourceId) => _sessions.ContainsKey(sourceId);
     public IEnumerable<string> Sources => _sessions.Keys.ToList();
@@ -182,11 +210,21 @@ public sealed class MirrorManager : IDisposable
         }
         if (list.Count == 0) { Status?.Invoke("Pick at least one target different from the source."); return; }
 
+        var running = _sessions.Values.Select(x => (x.SourceId, (IEnumerable<string>)x.TargetIds))
+            .Concat(OtherRoutes?.Invoke() ?? Enumerable.Empty<(string, IEnumerable<string>)>());
+        if (RouteGraph.WouldLoop(sourceId, list, running))
+        {
+            Status?.Invoke("Not started: that would feed audio back into itself through Surround or another mirror.");
+            return;
+        }
+
         var s = new MirrorSession(_devices);
         s.Faulted += (_, msg) => Status?.Invoke(msg);
+        s.CaptureLost += x => CaptureLost?.Invoke(x.SourceId);
         try
         {
             s.Start(sourceId, list, bufferMs, delays);
+            if (s.TargetIds.Count == 0) { s.Dispose(); Status?.Invoke("Mirror failed: none of the target devices could be opened."); return; }
             _sessions[sourceId] = s;
             Status?.Invoke($"Mirroring to {s.TargetIds.Count} device(s), {bufferMs} ms buffer.");
         }
@@ -195,6 +233,16 @@ public sealed class MirrorManager : IDisposable
             s.Dispose();
             Status?.Invoke("Mirror failed: " + ex.Message);
         }
+    }
+
+    /// <summary>Rebuilds a mirror whose capture died (same targets, buffer and delays). False if it can't be.</summary>
+    public bool Restart(string sourceId)
+    {
+        if (!_sessions.TryGetValue(sourceId, out var s)) return false;
+        var targets = s.TargetIds; int buffer = s.BufferMs; var delays = s.Delays;
+        Stop(sourceId);
+        StartOrUpdate(sourceId, targets, buffer, delays);
+        return IsRunning(sourceId);
     }
 
     public void Stop(string sourceId)

@@ -12,6 +12,11 @@ public sealed class SessionItem : ObservableObject
     private double _peak;
     private string _targetDeviceId = "";
     private bool _updating;
+    private long _userAt = long.MinValue / 2;   // Environment.TickCount64 of the last change the user made here
+
+    /// <summary>True for 1.5 s after the user moved a slider or toggled mute, so engine polling doesn't yank it back.</summary>
+    public bool UserIsAdjusting => Environment.TickCount64 - _userAt < 1500;
+    private void MarkUser() => _userAt = Environment.TickCount64;
     private string _deviceName = "";
 
     public string Key { get; init; } = "";
@@ -34,13 +39,13 @@ public sealed class SessionItem : ObservableObject
     public double Volume
     {
         get => _volume;
-        set { if (Set(ref _volume, value) && !_updating) UserVolumeChanged?.Invoke(this); }
+        set { if (Set(ref _volume, value) && !_updating) { MarkUser(); UserVolumeChanged?.Invoke(this); } }
     }
 
     public bool IsMuted
     {
         get => _muted;
-        set { if (Set(ref _muted, value) && !_updating) UserMuteChanged?.Invoke(this); }
+        set { if (Set(ref _muted, value) && !_updating) { MarkUser(); UserMuteChanged?.Invoke(this); } }
     }
 
     /// <summary>Selected route. "" = follow the system default.</summary>
@@ -63,7 +68,7 @@ public sealed class SessionItem : ObservableObject
         _updating = true;
         try
         {
-            Volume = volume; IsMuted = muted;
+            if (!UserIsAdjusting) { Volume = volume; IsMuted = muted; }   // the user is dragging: their value wins
             if (targetId != null) TargetDeviceId = targetId;
             if (deviceName != null) DeviceName = deviceName;
         }

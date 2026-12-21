@@ -6,7 +6,11 @@ namespace AudioRouter.Core.Routing;
 
 internal sealed class Journal
 {
-    public Dictionary<string, string> PerApp { get; set; } = new();       // pid -> original persisted id ("" = none)
+    /// <summary>Old journals (1.0.0.5 and earlier): pid -> original. Ignored on recovery: after a crash or reboot those
+    /// process ids can belong to unrelated programs.</summary>
+    public Dictionary<string, string>? PerApp { get; set; }
+    /// <summary>exe path -> original persisted endpoint ("" = none). Windows keeps per-app devices by program, not by pid.</summary>
+    public Dictionary<string, string> PerExe { get; set; } = new();
     public Dictionary<string, string>? Defaults { get; set; }              // role -> original default id
     public Dictionary<string, string>? InputDefaults { get; set; }         // role -> original default microphone id
 }
@@ -25,7 +29,11 @@ public sealed class RoutingManager
     private readonly DeviceService _devices;
     private readonly PerAppRouting _perApp = new();
     private readonly SystemDefaultSwitcher _system = new();
-    private readonly Dictionary<uint, string> _originalPerApp = new();
+    // Windows stores an app's device override by program (exe), so originals are kept by exe path too.
+    private readonly Dictionary<string, string> _originalByExe = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<uint>> _pidsByExe = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Originals of apps that were closed when we restored them. Put back the next time the app opens audio.</summary>
+    private readonly Dictionary<string, string> _pendingRestore = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<int, string> _originalDefaults = new();
     private readonly Dictionary<int, string> _originalInputDefaults = new();
     private bool _inputDefaultsChanged;
@@ -52,15 +60,53 @@ public sealed class RoutingManager
 
     public string? GetRoute(uint pid) => _perApp.Get(pid);
 
-    public bool RouteProcess(uint pid, string deviceId)
+    private static string KeyOf(uint pid, string exePath) => exePath.Length > 0 ? exePath : "pid:" + pid;
+
+    /// <summary>The pid still belongs to the program we routed (not exited, not reused by another program).</summary>
+    private static bool StillRuns(uint pid, string key) =>
+        key.StartsWith("pid:", StringComparison.Ordinal)
+            ? ProcessUtil.GetImagePath(pid).Length > 0
+            : ProcessUtil.SamePath(ProcessUtil.GetImagePath(pid), key);
+
+    public bool RouteProcess(uint pid, string exePath, string deviceId)
     {
         if (!_perApp.Available) return false;
-        if (!_originalPerApp.ContainsKey(pid))
+        string key = KeyOf(pid, exePath ?? "");
+        _pendingRestore.Remove(key);   // we're about to record its current state as the original anyway
+        if (!_originalByExe.ContainsKey(key))
         {
-            _originalPerApp[pid] = _perApp.Get(pid) ?? "";   // remember what the user had before us
+            _originalByExe[key] = _perApp.Get(pid) ?? "";   // remember what the user had before us
             WriteJournal();
         }
+        if (!_pidsByExe.TryGetValue(key, out var pids)) _pidsByExe[key] = pids = new();
+        pids.Add(pid);
         return _perApp.Set(pid, deviceId);
+    }
+
+    /// <summary>Call first when a new session appears: puts back an app we couldn't restore while it was closed.</summary>
+    public bool RestorePending(uint pid, string exePath, out string restoredTo)
+    {
+        restoredTo = "";
+        if (string.IsNullOrEmpty(exePath) || !_pendingRestore.Remove(exePath, out var original)) return false;
+        restoredTo = original;
+        bool ok = _perApp.Set(pid, original);
+        if (!ok) _pendingRestore[exePath] = original;   // try again next time
+        WriteOrDeleteJournal();
+        return ok;
+    }
+
+    /// <summary>Apps waiting to be put back when they next open audio.</summary>
+    public int PendingRestoreCount => _pendingRestore.Count;
+
+    /// <summary>Removes every app's device override in Windows, running or not, and forgets what is pending.</summary>
+    public bool ClearAllAppOverrides()
+    {
+        if (!_perApp.ClearAll()) return false;
+        _originalByExe.Clear();
+        _pidsByExe.Clear();
+        _pendingRestore.Clear();
+        WriteOrDeleteJournal();
+        return true;
     }
 
     // ---- launch rules ------------------------------------------------------------------------------
@@ -100,11 +146,19 @@ public sealed class RoutingManager
     /// <summary>Puts every default and per-app route back the way we found it. Safe to call repeatedly.</summary>
     public void ResetAll()
     {
-        foreach (var kv in _originalPerApp.ToList())
+        foreach (var (key, original) in _originalByExe.ToList())
         {
-            try { _perApp.Set(kv.Key, kv.Value); } catch { }
+            bool done = false;
+            if (_pidsByExe.TryGetValue(key, out var pids))
+                foreach (var pid in pids)
+                {
+                    try { if (StillRuns(pid, key) && _perApp.Set(pid, original)) { done = true; break; } } catch { }
+                }
+            // A closed app can't be reached by pid: keep its original and put it back when it opens audio again.
+            if (!done && !key.StartsWith("pid:", StringComparison.Ordinal)) _pendingRestore[key] = original;
         }
-        _originalPerApp.Clear();
+        _originalByExe.Clear();
+        _pidsByExe.Clear();
         _rules.Clear();
         _ruleRouted.Clear();
 
@@ -120,22 +174,32 @@ public sealed class RoutingManager
                 if (!string.IsNullOrEmpty(kv.Value)) { try { _system.SetDefault(kv.Value, kv.Key); } catch { } }
             _inputDefaultsChanged = false;
         }
-        DeleteJournal();
+        WriteOrDeleteJournal();
     }
 
     // ---- journal -----------------------------------------------------------------------------------
+
+    private void WriteOrDeleteJournal()
+    {
+        if (_originalByExe.Count == 0 && _pendingRestore.Count == 0 && !_defaultsChanged && !_inputDefaultsChanged) DeleteJournal();
+        else WriteJournal();
+    }
 
     private void WriteJournal()
     {
         try
         {
+            var perExe = new Dictionary<string, string>(_pendingRestore, StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in _originalByExe.Where(k => !k.Key.StartsWith("pid:", StringComparison.Ordinal))) perExe[kv.Key] = kv.Value;
             var j = new Journal
             {
-                PerApp = _originalPerApp.ToDictionary(k => k.Key.ToString(), v => v.Value),
+                PerExe = perExe,
                 Defaults = _defaultsChanged ? _originalDefaults.ToDictionary(k => k.Key.ToString(), v => v.Value) : null,
                 InputDefaults = _inputDefaultsChanged ? _originalInputDefaults.ToDictionary(k => k.Key.ToString(), v => v.Value) : null
             };
-            File.WriteAllText(JournalPath, JsonSerializer.Serialize(j));
+            string tmp = JournalPath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(j));
+            File.Move(tmp, JournalPath, overwrite: true);
         }
         catch { }
     }
@@ -145,6 +209,8 @@ public sealed class RoutingManager
         try { if (File.Exists(JournalPath)) File.Delete(JournalPath); } catch { }
     }
 
+    /// <summary>Undo what a crashed or killed previous run left behind. Running apps are fixed at their next session;
+    /// default devices are put back right away.</summary>
     private void RecoverFromJournal()
     {
         try
@@ -153,8 +219,7 @@ public sealed class RoutingManager
             var j = JsonSerializer.Deserialize<Journal>(File.ReadAllText(JournalPath));
             if (j != null)
             {
-                foreach (var kv in j.PerApp)
-                    if (uint.TryParse(kv.Key, out var pid)) { try { _perApp.Set(pid, kv.Value); } catch { } }
+                foreach (var kv in j.PerExe ?? new()) if (kv.Key.Length > 0) _pendingRestore[kv.Key] = kv.Value ?? "";
                 foreach (var defaults in new[] { j.Defaults, j.InputDefaults })
                     if (defaults != null)
                         foreach (var kv in defaults)
@@ -162,6 +227,6 @@ public sealed class RoutingManager
             }
         }
         catch { }
-        finally { DeleteJournal(); }
+        finally { WriteOrDeleteJournal(); }
     }
 }

@@ -14,11 +14,18 @@ public sealed class RelayCommand : ICommand
 
     public RelayCommand(Action execute) : this(_ => execute()) { }
 
+    /// <summary>Where command errors go (status bar, plus a tray balloon while hidden). Unset = a message box.</summary>
+    public static Action<string>? ErrorSink { get; set; }
+
     public event EventHandler? CanExecuteChanged { add { } remove { } }
     public bool CanExecute(object? parameter) => _canExecute?.Invoke(parameter) ?? true;
     public void Execute(object? parameter)
     {
         try { _execute(parameter); }
-        catch (Exception ex) { System.Windows.MessageBox.Show(ex.Message, "AudioRouter", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning); }
+        catch (Exception ex)
+        {
+            if (ErrorSink != null) ErrorSink(ex.Message);
+            else System.Windows.MessageBox.Show(ex.Message, "AudioRouter", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+        }
     }
 }

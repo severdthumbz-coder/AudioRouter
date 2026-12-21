@@ -4,7 +4,7 @@
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:ob="clr-namespace:OnboardingKit"
         xmlns:local="clr-namespace:AudioRouter.UI"
-        Title="AudioRouter" Icon="pack://application:,,,/Assets/AudioRouter.ico" Width="1120" Height="740" MinWidth="900" MinHeight="520"
+        Title="AudioRouter" Icon="pack://application:,,,/Assets/AudioRouter.ico" Width="1120" Height="740" MinWidth="940" MinHeight="480"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource ApplicationBackgroundBrush}"
         Foreground="{DynamicResource TextFillColorPrimaryBrush}"
@@ -14,6 +14,58 @@
         <BooleanToVisibilityConverter x:Key="B2V" />
         <ob:OnbBoolToVisibilityConverter x:Key="InvB2V" />
         <local:NullToVisibilityConverter x:Key="NullToVis" />
+
+        <!-- Side navigation: WPF-UI's TabControl only draws tabs on top (180 px each), so eleven tabs wrapped into
+             two rows that swapped places on every click. This puts them in a scrollable column on the left. -->
+        <Style TargetType="TabControl">
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid KeyboardNavigation.TabNavigation="Local">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,12,0">
+                                <StackPanel IsItemsHost="True" KeyboardNavigation.TabIndex="1" MinWidth="150" />
+                            </ScrollViewer>
+                            <ContentPresenter Grid.Column="1" x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"
+                                              KeyboardNavigation.TabIndex="2" KeyboardNavigation.TabNavigation="Local"
+                                              KeyboardNavigation.DirectionalNavigation="Contained" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Border" Margin="0,0,0,2" Padding="10,8" CornerRadius="6" Background="Transparent">
+                            <DockPanel>
+                                <Border x:Name="Bar" DockPanel.Dock="Left" Width="3" CornerRadius="2" Margin="0,0,8,0"
+                                        Background="{DynamicResource AR.LiveBrush}" Visibility="Hidden" />
+                                <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True" />
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Border" Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Border" Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+                                <Setter TargetName="Bar" Property="Visibility" Value="Visible" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
         <Style x:Key="Card" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
@@ -57,10 +109,10 @@
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="36" />
-                        <ColumnDefinition Width="*" MinWidth="160" />
-                        <ColumnDefinition Width="230" />
+                        <ColumnDefinition Width="1.2*" MinWidth="140" />
+                        <ColumnDefinition Width="*" MinWidth="110" MaxWidth="240" />
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="210" />
+                        <ColumnDefinition Width="*" MinWidth="150" MaxWidth="230" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
@@ -87,6 +139,7 @@
                               ItemsSource="{Binding DataContext.OutputChoices, RelativeSource={RelativeSource AncestorType=Window}}"
                               DisplayMemberPath="Name" SelectedValuePath="Id"
                               SelectedValue="{Binding TargetDeviceId, Mode=TwoWay}"
+                              IsEnabled="{Binding DataContext.PerAppAvailable, RelativeSource={RelativeSource AncestorType=Window}}"
                               ToolTip="Target output device for this app" />
 
                     <StackPanel Grid.Column="5" Orientation="Horizontal" Margin="8,0,0,0" VerticalAlignment="Center">
@@ -113,8 +166,8 @@
         <Border Style="{StaticResource Card}" Grid.Row="0">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-                    <ToggleButton Content="Master mute" IsChecked="{Binding IsMasterMuted, Mode=TwoWay}" Margin="0,0,8,0"
-                                  ToolTip="Mute / unmute the Windows default output" />
+                    <ToggleButton Content="Mute default output" IsChecked="{Binding IsMasterMuted, Mode=TwoWay}" Margin="0,0,8,0"
+                                  ToolTip="Mute / unmute the Windows default output (other devices keep playing)" />
                     <Button Content="Reset all to default" Command="{Binding ResetAllCommand}" Margin="0,0,8,0"
                             Foreground="{DynamicResource AR.Orange}" BorderBrush="{DynamicResource AR.Orange}"
                             ToolTip="Restore default devices and every per-app route, stop all mirrors" />
@@ -132,6 +185,7 @@
             </DockPanel>
         </Border>
 
+        <!-- Tabs on the left: eleven of them never fit in one row, and a wrapped TabControl moves rows under the mouse. -->
         <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedTab, Mode=TwoWay}">
 
             <!-- 0. DEVICES (tab index; keep MainViewModel.Tab* in sync) -->
@@ -149,8 +203,8 @@
                                 <Border Style="{StaticResource Card}">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" MinWidth="200" />
-                                            <ColumnDefinition Width="320" />
+                                            <ColumnDefinition Width="1.2*" MinWidth="150" />
+                                            <ColumnDefinition Width="*" MinWidth="140" MaxWidth="320" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
@@ -218,8 +272,8 @@
                                     <Border Style="{StaticResource Card}">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" MinWidth="200" />
-                                                <ColumnDefinition Width="320" />
+                                                <ColumnDefinition Width="1.2*" MinWidth="150" />
+                                                <ColumnDefinition Width="*" MinWidth="140" MaxWidth="320" />
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
@@ -272,7 +326,7 @@
                                                     Command="{Binding DataContext.ForgetRouteCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding}" />
                                             <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                                                <Run Text="{Binding AppName, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="  always plays on  " Foreground="{DynamicResource TextFillColorSecondaryBrush}" /><Run Text="{Binding DeviceName, Mode=OneWay}" />
+                                                <Run Text="{Binding AppName, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="  " /><Run Text="{Binding Summary, Mode=OneWay}" />
                                             </TextBlock>
                                         </DockPanel>
                                     </DataTemplate>
@@ -282,6 +336,19 @@
                     </Border>
                     <TextBlock DockPanel.Dock="Top" Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,0,0,8"
                                Text="Every app with an audio session. The meter lights up when it is really making sound. Pick a target device to route the app there (some apps need to pause/resume their audio before the move takes effect)." />
+                    <Border DockPanel.Dock="Top" Style="{StaticResource Card}" BorderBrush="{DynamicResource AR.Orange}">
+                        <Border.Visibility>
+                            <Binding Path="PerAppAvailable" Converter="{StaticResource InvB2V}" ConverterParameter="Invert" />
+                        </Border.Visibility>
+                        <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource AR.Orange}"
+                                   Text="Per-app routing isn't available on this Windows build, so the device lists below are turned off. Volume, mute, mirroring and default-device switching still work." />
+                    </Border>
+                    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Dim}" Margin="0,8,0,0" TextWrapping="Wrap"
+                               Text="No app is using audio right now. Start playing something and it appears here within a second.">
+                        <TextBlock.Visibility>
+                            <Binding Path="HasSessions" Converter="{StaticResource InvB2V}" ConverterParameter="Invert" />
+                        </TextBlock.Visibility>
+                    </TextBlock>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
                         <ItemsControl ItemsSource="{Binding Sessions}" ItemTemplate="{StaticResource SessionCard}" />
                     </ScrollViewer>
@@ -345,7 +412,9 @@
                                     <Button Content="Stop" Command="{Binding StopMirrorCommand}" IsEnabled="{Binding IsMirrorRunning}" Margin="0,0,8,0" />
                                     <Button Content="Test group" Command="{Binding TestMirrorCommand}" />
                                 </StackPanel>
-                                <TextBlock Text="{Binding MirrorStatus}" Margin="0,10,0,0" />
+                                <TextBlock Text="{Binding MirrorStatus}" Margin="0,10,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding MirrorHealth}" Style="{StaticResource Dim}" Margin="0,2,0,0"
+                                           ToolTip="Audio queued for each mirrored device, and how often one ran dry (a short gap)" />
                             </StackPanel>
                         </Border>
                         <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap"
@@ -431,6 +500,8 @@
                                     <Button Content="Stop" Command="{Binding StopSurroundCommand}" IsEnabled="{Binding IsSurroundRunning}" />
                                 </StackPanel>
                                 <TextBlock Text="{Binding SurroundStatus}" TextWrapping="Wrap" Margin="0,10,0,0" />
+                                <TextBlock Text="{Binding SurroundHealth}" Style="{StaticResource Dim}" Margin="0,2,0,0"
+                                           ToolTip="Audio queued for each speaker device, and how often one ran dry (a short gap)" />
                             </StackPanel>
                         </Border>
                         <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap"
@@ -708,6 +779,11 @@
                         <TextBlock Text="Browser audio sessions (Windows)" FontWeight="SemiBold" Margin="0,0,0,2" />
                         <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,0,0,8"
                                    Text="Windows exposes browser audio per process, not per tab, so several tabs usually share one row. Use the companion extension below for real per-tab control." />
+                        <TextBlock Style="{StaticResource Dim}" Margin="0,0,0,4" Text="No browser is playing audio right now.">
+                            <TextBlock.Visibility>
+                                <Binding Path="HasBrowserSessions" Converter="{StaticResource InvB2V}" ConverterParameter="Invert" />
+                            </TextBlock.Visibility>
+                        </TextBlock>
                         <ItemsControl ItemsSource="{Binding BrowserSessions}" ItemTemplate="{StaticResource SessionCard}" />
 
                         <TextBlock Text="Now playing (Windows media sessions)" FontWeight="SemiBold" Margin="0,12,0,6" />
@@ -829,6 +905,20 @@
                                     <Button Content="Apply hotkeys" Command="{Binding ApplyHotkeysCommand}" Margin="0,0,10,0" />
                                     <TextBlock Text="{Binding HotkeyStatus}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                 </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="App devices and settings file" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                           Text="Windows remembers an output device per app, even for apps that aren't running. Clearing sends every app back to the default output, like Windows' own reset button. Export saves profiles, scenes, remembered routes, hotkeys and surround to a file you can import on another PC." />
+                                <WrapPanel>
+                                    <Button Content="Clear all app device overrides" Command="{Binding ClearAppOverridesCommand}" Margin="0,0,8,6"
+                                            Foreground="{DynamicResource AR.Orange}" BorderBrush="{DynamicResource AR.Orange}" />
+                                    <Button Content="Export settings..." Command="{Binding ExportSettingsCommand}" Margin="0,0,8,6" />
+                                    <Button Content="Import settings..." Command="{Binding ImportSettingsCommand}" Margin="0,0,8,6" />
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
 

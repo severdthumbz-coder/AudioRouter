@@ -9,12 +9,15 @@ namespace AudioRouter.Core.BrowserBridge;
 /// </summary>
 public static class MediaSessionReader
 {
+    private static GlobalSystemMediaTransportControlsSessionManager? _manager;
+
     public static async Task<List<MediaSessionItem>> ReadAsync()
     {
         var result = new List<MediaSessionItem>();
         try
         {
-            var mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            // One manager for the app's lifetime: RequestAsync is a cross-process call, too costly to repeat every refresh.
+            var mgr = _manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
             foreach (var s in mgr.GetSessions())
             {
                 string title = "", artist = "";
@@ -33,7 +36,7 @@ public static class MediaSessionReader
                 });
             }
         }
-        catch { /* SMTC unavailable (very old build / service not running) */ }
+        catch { _manager = null; /* SMTC unavailable (very old build / service not running); ask again next time */ }
         return result;
     }
 }
