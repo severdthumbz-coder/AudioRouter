@@ -58,7 +58,24 @@ public sealed class RoutingManager
 
     // ---- per-app ----------------------------------------------------------------------------------
 
-    public string? GetRoute(uint pid) => _perApp.Get(pid);
+    /// <summary>Where this process is routed: "" = follows the default, null = unknown. When Windows won't answer for
+    /// the process itself (a browser's sandboxed audio process), falls back to what we set for its program.</summary>
+    public string? GetRoute(uint pid)
+    {
+        string? r = _perApp.Get(pid);
+        if (!string.IsNullOrEmpty(r) || _targetByExe.Count == 0) return r;
+        string exe = ProcessUtil.GetImagePath(pid);
+        return exe.Length > 0 && _targetByExe.TryGetValue(exe, out var t) ? t : r;
+    }
+
+    /// <summary>exe path -> device we last routed it to this run ("" entries are removed).</summary>
+    private readonly Dictionary<string, string> _targetByExe = new(StringComparer.OrdinalIgnoreCase);
+
+    private void NoteTarget(string exePath, string deviceId)
+    {
+        if (string.IsNullOrEmpty(exePath)) return;
+        if (string.IsNullOrEmpty(deviceId)) _targetByExe.Remove(exePath); else _targetByExe[exePath] = deviceId;
+    }
 
     private static string KeyOf(uint pid, string exePath) => exePath.Length > 0 ? exePath : "pid:" + pid;
 
@@ -82,7 +99,12 @@ public sealed class RoutingManager
         pids.Add(pid);
         LastRouteError = 0;
         LastRouteUsedPid = pid;
-        if (_perApp.Set(pid, deviceId)) return true;
+        if (_perApp.Set(pid, deviceId))
+        {
+            NoteTarget(exePath ?? "", deviceId);
+            LogRoute($"pid {pid} ({exePath}) -> '{deviceId}': ok, Windows now reports '{_perApp.Get(pid) ?? "?"}'");
+            return true;
+        }
         int firstError = _perApp.LastError;
         LogRoute($"pid {pid} ({exePath}) -> '{deviceId}': 0x{firstError:X8}");
 
@@ -92,7 +114,8 @@ public sealed class RoutingManager
         {
             if (_perApp.Set(other, deviceId))
             {
-                LogRoute($"  retried through pid {other}: ok");
+                NoteTarget(exePath ?? "", deviceId);
+                LogRoute($"  retried through pid {other}: ok, Windows now reports '{_perApp.Get(pid) ?? "?"}' for pid {pid}");
                 pids.Add(other);
                 LastRouteUsedPid = other;
                 return true;
@@ -151,7 +174,8 @@ public sealed class RoutingManager
         if (string.IsNullOrEmpty(exePath) || !_pendingRestore.Remove(exePath, out var original)) return false;
         restoredTo = original;
         bool ok = _perApp.Set(pid, original);
-        if (!ok) _pendingRestore[exePath] = original;   // try again next time
+        if (ok) NoteTarget(exePath, original);
+        else _pendingRestore[exePath] = original;   // try again next time
         WriteOrDeleteJournal();
         return ok;
     }
@@ -163,6 +187,7 @@ public sealed class RoutingManager
     public bool ClearAllAppOverrides()
     {
         if (!_perApp.ClearAll()) return false;
+        _targetByExe.Clear();
         _originalByExe.Clear();
         _pidsByExe.Clear();
         _pendingRestore.Clear();
@@ -220,6 +245,7 @@ public sealed class RoutingManager
         }
         _originalByExe.Clear();
         _pidsByExe.Clear();
+        _targetByExe.Clear();
         _rules.Clear();
         _ruleRouted.Clear();
 

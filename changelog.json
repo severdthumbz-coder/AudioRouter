@@ -21,7 +21,9 @@
             "Fix: choosing an output for Microsoft Edge could fail with \"Could not route\"; AudioRouter now retries through the browser's other processes, since Windows keeps the setting per program",
             "When routing still fails, the status bar shows the Windows error code and points to the Windows Volume mixer",
             "Every failed route attempt is written to routing.log next to AudioRouter.exe",
-            "After a failed route the app's dropdown goes back to the device it is really using"
+            "After a failed route the app's dropdown goes back to the device it is really using",
+            "Fix: after moving a browser to another output, its row could jump back to System default when the browser reopened its sound; it now keeps showing the chosen device",
+            "routing.log also records successful routes and what Windows reports afterwards"
           ]
         }
       ]
