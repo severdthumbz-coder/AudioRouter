@@ -420,7 +420,7 @@
                             </StackPanel>
                         </Border>
                         <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap"
-                                   Text="How it works: Windows lets a stream use one device only, so AudioRouter captures everything playing on the source device (WASAPI loopback) and replays it on the extra devices. The source keeps playing normally. Because the capture is per DEVICE, to mirror a single app: route that app to a spare device or a virtual cable (Applications tab), then mirror that device. Mirrored devices lag the source by roughly the buffer size; Bluetooth outputs add their own delay." />
+                                   Text="How it works: Windows lets a stream use one device only, so AudioRouter captures everything playing on the source device (WASAPI loopback) and replays it on the extra devices. The source keeps playing normally. Because the capture is per DEVICE, to mirror a single app: route that app to a spare device or a virtual cable (Apps tab), then mirror that device. Mirrored devices lag the source by roughly the buffer size; Bluetooth outputs add their own delay." />
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

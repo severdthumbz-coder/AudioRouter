@@ -8,6 +8,23 @@
 {
   "builds": [
     {
+      "version": "1.0.0.12",
+      "date": "2026-12-28",
+      "title": "Guided tour update",
+      "inferred": false,
+      "revisions": [
+        {
+          "name": "Revision 1",
+          "summary": "The tour covers everything added since 1.0.0.5",
+          "inferred": false,
+          "features": [
+            "Guided tour updated for the tray panel, Mirror's Start button, Profiles and the new Settings options",
+            "Mirror, Surround, Profiles and Scenes each have their own tour step on their own tab"
+          ]
+        }
+      ]
+    },
+    {
       "version": "1.0.0.11",
       "date": "2026-12-27",
       "title": "Rows follow Windows, profile relaunch fix",
