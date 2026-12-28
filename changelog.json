@@ -8,6 +8,23 @@
 {
   "builds": [
     {
+      "version": "1.0.0.9",
+      "date": "2026-12-27",
+      "title": "Per-app routing works again",
+      "inferred": false,
+      "revisions": [
+        {
+          "name": "Revision 1",
+          "summary": "Choosing an output for an app is accepted by Windows again",
+          "inferred": false,
+          "features": [
+            "Fix: choosing an output for any app (including Microsoft Edge) was rejected by Windows because the device id used a wrong interface GUID; the app now moves within a few seconds",
+            "Device ids saved in the old form by earlier versions are accepted"
+          ]
+        }
+      ]
+    },
+    {
       "version": "1.0.0.8",
       "date": "2026-12-27",
       "title": "Browser rows keep their chosen device",

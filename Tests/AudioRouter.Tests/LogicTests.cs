@@ -56,6 +56,14 @@ public class PersistedIdTests
 
     [Fact]
     public void Empty_means_follow_default() => Assert.Equal("", PerAppRouting.ToPersistedId(""));
+
+    // The exact string matters: with any other interface GUID Windows refuses every device with E_INVALIDARG.
+    [Theory]
+    [InlineData("{0.0.0.00000000}.{6a1b2c3d-0000-4000-8000-123456789abc}")]
+    [InlineData("{0.0.0.00000000}.{6a1b2c3d-0000-4000-8000-123456789abc}#{e6327cad-dcec-4949-ae8a-991e976a79d2}")]
+    public void Uses_the_windows_render_interface_guid(string id) => Assert.Equal(
+        @"\\?\SWD#MMDEVAPI#{0.0.0.00000000}.{6a1b2c3d-0000-4000-8000-123456789abc}#{e6327cad-dcec-4949-ae8a-991e976a79d2}",
+        PerAppRouting.ToPersistedId(id));
 }
 
 public class SpeakerLayoutTests

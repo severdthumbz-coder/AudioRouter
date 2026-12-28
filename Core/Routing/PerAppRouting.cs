@@ -52,7 +52,7 @@ public sealed class PerAppRouting
 {
     private const string ClassId = "Windows.Media.Internal.AudioPolicyConfig";
     private const string Prefix = @"\\?\SWD#MMDEVAPI#";
-    private const string Suffix = "#{e6327cad-dcec-4949-ae8a-991e16a2a8ae}";   // DEVINTERFACE_AUDIO_RENDER
+    private const string Suffix = "#{e6327cad-dcec-4949-ae8a-991e976a79d2}";   // DEVINTERFACE_AUDIO_RENDER
     private const int Render = 0;
 
     [DllImport("combase.dll")] private static extern int RoGetActivationFactory(IntPtr classId, ref Guid iid, out IntPtr factory);
@@ -113,7 +113,7 @@ public sealed class PerAppRouting
     // ---- id formats ------------------------------------------------------------------------------
 
     public static string ToPersistedId(string mmDeviceId) =>
-        string.IsNullOrEmpty(mmDeviceId) ? "" : Prefix + mmDeviceId + Suffix;
+        string.IsNullOrEmpty(mmDeviceId) ? "" : Prefix + FromPersistedId(mmDeviceId) + Suffix;   // tolerate ids saved with the suffix still on (1.0.0.8 and earlier)
 
     public static string FromPersistedId(string s)
     {
