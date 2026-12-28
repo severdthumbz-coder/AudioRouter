@@ -144,20 +144,29 @@ public sealed class PerAppRouting
     /// <summary>Pins <paramref name="pid"/> to a device. Pass "" to clear the override (follow the default).</summary>
     public bool Set(uint pid, string mmDeviceId)
     {
-        if (_set == null) return false;
+        LastError = 0;
+        if (_set == null) { LastError = unchecked((int)0x80004001); return false; }   // E_NOTIMPL
         string persisted = ToPersistedId(mmDeviceId);
         IntPtr h = IntPtr.Zero;
         try
         {
-            if (persisted.Length > 0 && WindowsCreateString(persisted, persisted.Length, out h) < 0) return false;
+            if (persisted.Length > 0)
+            {
+                int hrs = WindowsCreateString(persisted, persisted.Length, out h);
+                if (hrs < 0) { LastError = hrs; return false; }
+            }
             // The Windows mixer writes eConsole and eMultimedia; communications is left alone on purpose.
             int hr1 = _set(pid, Render, 0, h);
             int hr2 = _set(pid, Render, 1, h);
+            if (hr1 < 0) LastError = hr1; else if (hr2 < 0) LastError = hr2;
             return hr1 >= 0 && hr2 >= 0;
         }
-        catch { return false; }
+        catch (Exception ex) { LastError = ex.HResult; return false; }
         finally { if (h != IntPtr.Zero) WindowsDeleteString(h); }
     }
+
+    /// <summary>HRESULT of the last failed <see cref="Set"/> (0 after a success).</summary>
+    public int LastError { get; private set; }
 
     /// <summary>Removes every app's device override, running or not (same as Windows' "reset all apps" button).</summary>
     public bool ClearAll()

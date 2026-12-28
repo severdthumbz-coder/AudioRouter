@@ -80,7 +80,68 @@ public sealed class RoutingManager
         }
         if (!_pidsByExe.TryGetValue(key, out var pids)) _pidsByExe[key] = pids = new();
         pids.Add(pid);
-        return _perApp.Set(pid, deviceId);
+        LastRouteError = 0;
+        LastRouteUsedPid = pid;
+        if (_perApp.Set(pid, deviceId)) return true;
+        int firstError = _perApp.LastError;
+        LogRoute($"pid {pid} ({exePath}) -> '{deviceId}': 0x{firstError:X8}");
+
+        // Windows keeps an app's device per program, so any process of the same exe can carry the setting. Browsers
+        // play sound from a sandboxed helper process that Windows can refuse; their main process is accepted.
+        foreach (uint other in SiblingPids(pid, exePath ?? ""))
+        {
+            if (_perApp.Set(other, deviceId))
+            {
+                LogRoute($"  retried through pid {other}: ok");
+                pids.Add(other);
+                LastRouteUsedPid = other;
+                return true;
+            }
+            LogRoute($"  retried through pid {other}: 0x{_perApp.LastError:X8}");
+        }
+        LastRouteError = firstError;
+        return false;
+    }
+
+    /// <summary>HRESULT of the last failed <see cref="RouteProcess"/>, 0 after a success.</summary>
+    public int LastRouteError { get; private set; }
+    /// <summary>The process that took the last successful route (can differ from the session's own pid).</summary>
+    public uint LastRouteUsedPid { get; private set; }
+
+    /// <summary>Other running processes of the same program, oldest first (a browser's main process starts first).</summary>
+    private static IEnumerable<uint> SiblingPids(uint pid, string exePath)
+    {
+        if (exePath.Length == 0) return Array.Empty<uint>();
+        var found = new List<(uint Pid, DateTime Start)>();
+        System.Diagnostics.Process[] procs;
+        try { procs = System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exePath)); }
+        catch { return Array.Empty<uint>(); }
+        foreach (var p in procs)
+        {
+            try
+            {
+                uint id = (uint)p.Id;
+                if (id == pid || !ProcessUtil.SamePath(ProcessUtil.GetImagePath(id), exePath)) continue;
+                DateTime start;
+                try { start = p.StartTime; } catch { start = DateTime.MaxValue; }
+                found.Add((id, start));
+            }
+            catch { }
+            finally { p.Dispose(); }
+        }
+        return found.OrderBy(f => f.Start).Take(8).Select(f => f.Pid).ToList();
+    }
+
+    private static void LogRoute(string line)
+    {
+        try
+        {
+            string path = Path.Combine(AppConfig.BaseDir, "routing.log");
+            var info = new FileInfo(path);
+            if (info.Exists && info.Length > 256 * 1024) info.Delete();
+            File.AppendAllText(path, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {line}\n");
+        }
+        catch { }
     }
 
     /// <summary>Call first when a new session appears: puts back an app we couldn't restore while it was closed.</summary>

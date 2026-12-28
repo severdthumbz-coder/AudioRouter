@@ -8,6 +8,25 @@
 {
   "builds": [
     {
+      "version": "1.0.0.7",
+      "date": "2026-12-27",
+      "title": "Per-app routing fix for browsers",
+      "inferred": false,
+      "revisions": [
+        {
+          "name": "Revision 1",
+          "summary": "Moving Edge (and other browsers) to another output works when Windows refuses the audio process",
+          "inferred": false,
+          "features": [
+            "Fix: choosing an output for Microsoft Edge could fail with \"Could not route\"; AudioRouter now retries through the browser's other processes, since Windows keeps the setting per program",
+            "When routing still fails, the status bar shows the Windows error code and points to the Windows Volume mixer",
+            "Every failed route attempt is written to routing.log next to AudioRouter.exe",
+            "After a failed route the app's dropdown goes back to the device it is really using"
+          ]
+        }
+      ]
+    },
+    {
       "version": "1.0.0.6",
       "date": "2026-12-20",
       "title": "Audit fixes: stability, safe settings, full restore",

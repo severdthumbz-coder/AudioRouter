@@ -526,9 +526,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (!Routing.PerAppAvailable) { StatusText = "Per-app routing is not available on this Windows build."; return; }
         bool ok = Routing.RouteProcess(s.Pid, s.ExePath, target);
-        SessionSvc.ReflectRoute(s.Pid, target);
+        if (ok) SessionSvc.ReflectRoute(s.Pid, target);
+        else
+        {
+            // Put the dropdown back on the real route once the ComboBox has finished its own selection change.
+            string actual = Routing.GetRoute(s.Pid) ?? (s.SourceDeviceId == Devices.GetDefaultId() ? "" : s.SourceDeviceId);
+            Application.Current?.Dispatcher.BeginInvoke(() => SessionSvc.ReflectRoute(s.Pid, actual), DispatcherPriority.Background);
+        }
         if (ok) Remember(s, target);
-        StatusText = ok ? $"{s.Name} -> {NameOfDevice(target)}" : $"Could not route {s.Name} (process may be elevated or protected).";
+        StatusText = ok
+            ? $"{s.Name} -> {NameOfDevice(target)}"
+            : $"Could not route {s.Name}: Windows refused it (error 0x{Routing.LastRouteError:X8}). Details are in routing.log next to AudioRouter.exe. " +
+              "You can still pick its output in Windows Settings > Sound > Volume mixer.";
         if (ok) VerifyRouteLater(s.Pid, s.Name, target);
     }
 
