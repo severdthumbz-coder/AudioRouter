@@ -8,6 +8,23 @@
 {
   "builds": [
     {
+      "version": "1.0.0.8",
+      "date": "2026-12-27",
+      "title": "Browser rows keep their chosen device",
+      "inferred": false,
+      "revisions": [
+        {
+          "name": "Revision 1",
+          "summary": "Follow-up to the 1.0.0.7 browser routing fix",
+          "inferred": false,
+          "features": [
+            "Fix: after moving a browser to another output, its row could jump back to System default when the browser reopened its sound; it now keeps showing the chosen device",
+            "routing.log also records successful routes and what Windows reports afterwards"
+          ]
+        }
+      ]
+    },
+    {
       "version": "1.0.0.7",
       "date": "2026-12-27",
       "title": "Per-app routing fix for browsers",
@@ -21,9 +38,7 @@
             "Fix: choosing an output for Microsoft Edge could fail with \"Could not route\"; AudioRouter now retries through the browser's other processes, since Windows keeps the setting per program",
             "When routing still fails, the status bar shows the Windows error code and points to the Windows Volume mixer",
             "Every failed route attempt is written to routing.log next to AudioRouter.exe",
-            "After a failed route the app's dropdown goes back to the device it is really using",
-            "Fix: after moving a browser to another output, its row could jump back to System default when the browser reopened its sound; it now keeps showing the chosen device",
-            "routing.log also records successful routes and what Windows reports afterwards"
+            "After a failed route the app's dropdown goes back to the device it is really using"
           ]
         }
       ]
