@@ -12,11 +12,13 @@ public sealed partial class MainViewModel
 {
     // ---- mirror -------------------------------------------------------------------------------------
 
+    private void RaiseMirrorState() { Raise(nameof(IsMirrorRunning)); Raise(nameof(MirrorNeedsStart)); }
+
     private void StartMirror()
     {
         if (MirrorSource == null) { MirrorStatus = "Choose a source device."; return; }
         var targets = DeviceList.Where(d => d.IsMirrorTarget && d.Id != MirrorSource.Id).Select(d => d.Id).ToList();
         Mirror.StartOrUpdate(MirrorSource.Id, targets, SelectedBuffer, MirrorDelays());
-        Raise(nameof(IsMirrorRunning));
+        RaiseMirrorState();
     }
 }

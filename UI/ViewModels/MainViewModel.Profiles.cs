@@ -30,10 +30,12 @@ public sealed partial class MainViewModel
         Routing.AddRule(new RoutingRule(p.ExePath, target, extras, p.AlsoMirror, p.BufferMs));
 
         // If the app is already producing audio, apply immediately.
-        foreach (var s in Sessions.Where(x => ProcessUtil.SamePath(x.ExePath, p.ExePath)).ToList()) OnSessionAppeared(s);
+        var running = Sessions.Where(x => ProcessUtil.SamePath(x.ExePath, p.ExePath)).ToList();
+        foreach (var s in running) Routing.UnmarkRuleRouted(s.Pid);
+        foreach (var s in running) ApplyRule(s, Routing.MatchRule(p.ExePath)!);
 
         AppLauncher.Launch(p);
-        StatusText = $"Launched {p.Name}; it will be routed to {NameOfDevice(target)} when it opens an audio session.";
+        if (running.Count == 0) StatusText = $"Launched {p.Name}; it will be routed to {NameOfDevice(target)} when it opens an audio session.";
         SaveNow();
     }
 

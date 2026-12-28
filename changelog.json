@@ -8,6 +8,27 @@
 {
   "builds": [
     {
+      "version": "1.0.0.11",
+      "date": "2026-12-27",
+      "title": "Rows follow Windows, profile relaunch fix",
+      "inferred": false,
+      "revisions": [
+        {
+          "name": "Revision 1",
+          "summary": "Fixes from a hands-on test of every audio tab",
+          "inferred": false,
+          "features": [
+            "Fix: changing or resetting an app's output in the Windows Volume mixer now shows in AudioRouter within a few seconds; before, the old device stayed in the dropdown",
+            "Fix: launching a profile again with another output now moves an app that is already running (such as a browser)",
+            "Profiles say so when Windows refuses an output or the app keeps playing elsewhere",
+            "Mirror shows \"Not running: press Start\" when devices are ticked but the mirror isn't on",
+            "Fix: messages such as \"Scene applied\" or \"Default output is now...\" were replaced at once by \"Audio devices changed.\"",
+            "Screen readers announce device names in the Mirror, Surround and Channel test dropdowns"
+          ]
+        }
+      ]
+    },
+    {
       "version": "1.0.0.10",
       "date": "2026-12-27",
       "title": "One row per app, clearer Mirror list",

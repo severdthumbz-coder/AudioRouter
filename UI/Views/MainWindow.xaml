@@ -411,6 +411,8 @@
                                     <Button Content="Start / update mirror" Command="{Binding StartMirrorCommand}" Margin="0,0,8,0" />
                                     <Button Content="Stop" Command="{Binding StopMirrorCommand}" IsEnabled="{Binding IsMirrorRunning}" Margin="0,0,8,0" />
                                     <Button Content="Test group" Command="{Binding TestMirrorCommand}" />
+                                    <TextBlock Text="Not running: press Start" Foreground="{DynamicResource AR.Orange}" VerticalAlignment="Center" Margin="12,0,0,0"
+                                               Visibility="{Binding MirrorNeedsStart, Converter={StaticResource B2V}}" />
                                 </StackPanel>
                                 <TextBlock Text="{Binding MirrorStatus}" Margin="0,10,0,0" TextWrapping="Wrap" />
                                 <TextBlock Text="{Binding MirrorHealth}" Style="{StaticResource Dim}" Margin="0,2,0,0"

@@ -22,6 +22,8 @@ public sealed class DeviceItem : ObservableObject
     public string Id { get; init; } = "";
 
     public string Name { get => _name; set => Set(ref _name, value); }
+    /// <summary>What screen readers announce for a dropdown entry.</summary>
+    public override string ToString() => Name;
     public bool IsDefault { get => _isDefault; set => Set(ref _isDefault, value); }
     public double Peak { get => _peak; set => Set(ref _peak, value); }
 

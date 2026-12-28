@@ -125,6 +125,7 @@ public sealed partial class MainViewModel
 
     private void HookDeviceItem(DeviceItem item)
     {
+        item.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(DeviceItem.IsMirrorTarget)) Raise(nameof(MirrorNeedsStart)); };
         item.UserBalanceChanged += i => Devices.SetBalance(i.Id, i.Balance);
         item.UserMirrorDelayChanged += i =>
         {
@@ -336,7 +337,7 @@ public sealed partial class MainViewModel
             if (src.Length > 0 && targets.Count > 0) Mirror.StartOrUpdate(src, targets, m.BufferMs, m.Delays);
             else problems++;
         }
-        Raise(nameof(IsMirrorRunning));
+        RaiseMirrorState();
         RefreshDevices();
         RefreshInputs();
         MarkActive(s);
@@ -719,11 +720,11 @@ public sealed partial class MainViewModel
             Mirror.Stop(sourceId);
             MirrorStatus = $"Mirror from {NameOfDevice(sourceId)} stopped: the device stopped sending audio. Press Start to try again.";
             StatusText = MirrorStatus;
-            Raise(nameof(IsMirrorRunning));
+            RaiseMirrorState();
             return;
         }
         var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        t.Tick += (_, _) => { t.Stop(); if (!_disposed && Mirror.Restart(sourceId)) MirrorStatus = "Mirror restarted after the source device hiccuped."; Raise(nameof(IsMirrorRunning)); };
+        t.Tick += (_, _) => { t.Stop(); if (!_disposed && Mirror.Restart(sourceId)) MirrorStatus = "Mirror restarted after the source device hiccuped."; RaiseMirrorState(); };
         t.Start();
     }
 

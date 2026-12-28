@@ -34,6 +34,7 @@ public sealed class SessionService
     public void Refresh()
     {
         var seen = new HashSet<string>();
+        var routes = new Dictionary<uint, string?>();   // the Windows mixer or another tool can change an app's route
         string defaultId = _devices.GetDefaultId();
 
         foreach (var dev in _devices.Devices)
@@ -68,7 +69,10 @@ public sealed class SessionService
                     {
                         // refresh volatile fields (skipped while the user is dragging this row's slider)
                         existing.IsPlaying = s.State == AudioSessionState.AudioSessionStateActive;
-                        existing.SetFromEngine(Math.Round(s.SimpleAudioVolume.Volume * 100), s.SimpleAudioVolume.Mute, null, devName);
+                        string? route = null;
+                        if (!existing.IsSystemSounds && !routes.TryGetValue(existing.Pid, out route))
+                            routes[existing.Pid] = route = _getPersistedRoute(existing.Pid);
+                        existing.SetFromEngine(Math.Round(s.SimpleAudioVolume.Volume * 100), s.SimpleAudioVolume.Mute, route, devName);
                         continue;
                     }
 

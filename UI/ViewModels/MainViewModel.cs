@@ -114,7 +114,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (!Set(ref _mirrorSource, value)) return;
             if (old != null) old.IsMirrorSource = false;
             if (value != null) value.IsMirrorSource = true;
-            Raise(nameof(IsMirrorRunning));
+            RaiseMirrorState();
         }
     }
 
@@ -129,6 +129,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (IsMirrorRunning) StartMirror();   // apply new latency live
         }
     }
+
+    /// <summary>Devices are ticked but nothing is mirrored yet: ticking alone does nothing.</summary>
+    public bool MirrorNeedsStart => !IsMirrorRunning && DeviceList.Any(d => d.IsMirrorTarget);
 
     public bool IsMirrorRunning => MirrorSource != null && Mirror.IsRunning(MirrorSource.Id);
 
@@ -271,7 +274,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         StopMirrorCommand = new RelayCommand(() =>
         {
             if (MirrorSource != null) Mirror.Stop(MirrorSource.Id);
-            MirrorStatus = "Mirror stopped."; Raise(nameof(IsMirrorRunning));
+            MirrorStatus = "Mirror stopped."; RaiseMirrorState();
         });
         TestMirrorCommand = new RelayCommand(() =>
         {
@@ -353,7 +356,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SessionSvc.Sessions.CollectionChanged += (_, _) => { Raise(nameof(HasSessions)); Raise(nameof(HasBrowserSessions)); };
         SessionSvc.SessionCreated += () => _ui.InvokeAsync(() => { _sessionSoon.Stop(); _sessionSoon.Start(); });
         _sessionSoon.Tick += (_, _) => { _sessionSoon.Stop(); try { SessionSvc.Refresh(); } catch { } };
-        Mirror.Status += msg => _ui.InvokeAsync(() => { MirrorStatus = msg; StatusText = msg; Raise(nameof(IsMirrorRunning)); });
+        Mirror.Status += msg => _ui.InvokeAsync(() => { MirrorStatus = msg; StatusText = msg; RaiseMirrorState(); });
         Mirror.CaptureLost += src => _ui.InvokeAsync(() => OnMirrorCaptureLost(src));
         Mirror.OtherRoutes = () => _surround == null
             ? Array.Empty<(string, IEnumerable<string>)>()
@@ -477,16 +480,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnHotplug()
     {
+        var before = DeviceList.Concat(InputList).Select(d => d.Id).ToHashSet();
         RefreshDevices();
         SessionSvc.Refresh();
         Mirror.Prune(DeviceList.Select(d => d.Id).ToHashSet(), SelectedBuffer);
         if (MirrorSource == null || DeviceList.All(d => d.Id != MirrorSource.Id))
             MirrorSource = DeviceList.FirstOrDefault(d => d.IsDefault) ?? DeviceList.FirstOrDefault();
-        Raise(nameof(IsMirrorRunning));
+        RaiseMirrorState();
         RebuildProfileExtras();
         RefreshInputs();
         SurroundHotplug();
-        StatusText = "Audio devices changed.";
+        // Switching a default also lands here: keep the message that says what was switched.
+        if (!before.SetEquals(DeviceList.Concat(InputList).Select(d => d.Id))) StatusText = "Audio devices changed.";
     }
 
     public void RefreshDevices()
@@ -596,20 +601,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SessionSvc.ReflectRoute(s.Pid, back);
             StatusText = $"{s.Name}: device restored to {NameOfDevice(back)}.";
         }
-        var rule = Routing.MatchRule(s.ExePath);
-        if (rule == null) { ApplyRemembered(s); return; }
+        if (Routing.MatchRule(s.ExePath) is { } rule) ApplyRule(s, rule);
+        else ApplyRemembered(s);
+    }
+
+    /// <summary>Routes an app started from a profile, once per process and launch.</summary>
+    private void ApplyRule(SessionItem s, RoutingRule rule)
+    {
         if (!Routing.MarkRuleRouted(s.Pid)) return;
 
         if (Routing.RouteProcess(s.Pid, s.ExePath, rule.TargetId))
         {
             SessionSvc.ReflectRoute(s.Pid, rule.TargetId);
-            StatusText = $"{s.Name} started: routed to {NameOfDevice(rule.TargetId)}.";
+            StatusText = $"{s.Name}: routed to {NameOfDevice(rule.TargetId)}.";
+            VerifyRouteLater(s.Pid, s.Name, rule.TargetId);
         }
+        else StatusText = $"Could not route {s.Name}: Windows refused it (error 0x{Routing.LastRouteError:X8}).";
         if (rule.Mirror && rule.ExtraIds.Count > 0)
         {
             string src = string.IsNullOrEmpty(rule.TargetId) ? Devices.GetDefaultId() : rule.TargetId;
             if (src.Length > 0) Mirror.StartOrUpdate(src, rule.ExtraIds, rule.BufferMs);
-            Raise(nameof(IsMirrorRunning));
+            RaiseMirrorState();
         }
     }
 
@@ -624,7 +636,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SessionSvc.Clear();
         RefreshDevices();
         SessionSvc.Refresh();
-        Raise(nameof(IsMirrorRunning));
+        RaiseMirrorState();
         MirrorStatus = "Mirror idle.";
         StatusText = "All routes, mirrors and default devices restored.";
     }
