@@ -49,6 +49,37 @@ public sealed class SystemDefaultSwitcher
         catch { return false; }
     }
 
+    /// <summary>
+    /// False for an output that hasn't been the default yet, or not since it was last connected (Bluetooth). Windows
+    /// accepts such a device for a single app but keeps playing that app on the default output. It records
+    /// "Level:0/1" under the device when it becomes the default. Unknown counts as true.
+    /// </summary>
+    public static bool HasBeenDefault(string deviceId)
+    {
+        try
+        {
+            string guid = deviceId[(deviceId.LastIndexOf('.') + 1)..];
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\" + guid);
+            return key == null || (key.GetValue("Level:0") != null && key.GetValue("Level:1") != null);
+        }
+        catch { return true; }
+    }
+
+    /// <summary>Makes a device the default for a moment and switches straight back, so Windows will honour it per app.</summary>
+    public bool Introduce(string deviceId, Func<int, string> currentDefault)
+    {
+        bool ok = true;
+        for (int role = 0; role < 2; role++)   // console and multimedia, the two roles apps are routed with
+        {
+            string original = currentDefault(role);
+            if (original.Length == 0 || original == deviceId) continue;
+            try { ok &= SetDefault(deviceId, role); }
+            finally { ok &= SetDefault(original, role) || SetDefault(original, role); }
+        }
+        return ok;
+    }
+
     public bool SetDefaultAllRoles(string deviceId)
     {
         bool ok = true;

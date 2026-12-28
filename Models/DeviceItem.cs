@@ -28,6 +28,14 @@ public sealed class DeviceItem : ObservableObject
     /// <summary>Checked in the Mirror panel as an extra playback target.</summary>
     public bool IsMirrorTarget { get => _isMirrorTarget; set => Set(ref _isMirrorTarget, value); }
 
+    private bool _isMirrorSource;
+    /// <summary>Selected as the Mirror source, so it can't also be a target.</summary>
+    public bool IsMirrorSource
+    {
+        get => _isMirrorSource;
+        set { if (Set(ref _isMirrorSource, value) && value) IsMirrorTarget = false; }
+    }
+
     /// <summary>0..100. Writes to the endpoint only when changed by the user.</summary>
     public double Volume
     {

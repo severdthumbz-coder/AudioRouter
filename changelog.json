@@ -8,6 +8,26 @@
 {
   "builds": [
     {
+      "version": "1.0.0.10",
+      "date": "2026-12-27",
+      "title": "One row per app, clearer Mirror list",
+      "inferred": false,
+      "revisions": [
+        {
+          "name": "Revision 1",
+          "summary": "Follow-up to testing 1.0.0.9 with Bluetooth headphones",
+          "inferred": false,
+          "features": [
+            "An app that moved to another output no longer shows extra rows for its old outputs; the row names the device it is really playing on",
+            "Mirror: the source device is no longer listed under Also play on",
+            "Fix: an output that had not been the Windows default since it connected (such as Bluetooth headphones) was accepted for an app but ignored; AudioRouter now makes it the default for a moment and switches straight back, so Windows honours it",
+            "If an app still keeps playing elsewhere after you pick an output, the status bar says where it is playing and what to try",
+            "Long status messages wrap instead of being cut off"
+          ]
+        }
+      ]
+    },
+    {
       "version": "1.0.0.9",
       "date": "2026-12-27",
       "title": "Per-app routing works again",

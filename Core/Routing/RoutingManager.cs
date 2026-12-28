@@ -77,6 +77,8 @@ public sealed class RoutingManager
         if (string.IsNullOrEmpty(deviceId)) _targetByExe.Remove(exePath); else _targetByExe[exePath] = deviceId;
     }
 
+    private readonly HashSet<string> _cannotIntroduce = new();
+
     private static string KeyOf(uint pid, string exePath) => exePath.Length > 0 ? exePath : "pid:" + pid;
 
     /// <summary>The pid still belongs to the program we routed (not exited, not reused by another program).</summary>
@@ -99,6 +101,12 @@ public sealed class RoutingManager
         pids.Add(pid);
         LastRouteError = 0;
         LastRouteUsedPid = pid;
+        if (deviceId.Length > 0 && _system.Available && !SystemDefaultSwitcher.HasBeenDefault(deviceId) && !_cannotIntroduce.Contains(deviceId))
+        {
+            bool done = _system.Introduce(deviceId, r => _devices.GetDefaultId((NAudio.CoreAudioApi.Role)r));
+            if (!SystemDefaultSwitcher.HasBeenDefault(deviceId)) _cannotIntroduce.Add(deviceId);   // didn't take: don't blip on every pick
+            LogRoute($"'{deviceId}' had not been a default output since it connected: made it the default briefly and switched back ({(done ? "ok" : "failed")})");
+        }
         if (_perApp.Set(pid, deviceId))
         {
             NoteTarget(exePath ?? "", deviceId);

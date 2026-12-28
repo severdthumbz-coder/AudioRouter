@@ -66,6 +66,40 @@ public class PersistedIdTests
         PerAppRouting.ToPersistedId(id));
 }
 
+public class ShownRowsTests
+{
+    private static SessionItem S(uint pid, bool playing, bool shown = true) => new() { Pid = pid, IsPlaying = playing, IsShown = shown };
+
+    private static bool[] Shown(params SessionItem[] s)
+    {
+        SessionService.UpdateShownRows(s);
+        return s.Select(x => x.IsShown).ToArray();
+    }
+
+    [Fact]
+    public void App_that_moved_shows_only_where_it_plays() =>
+        Assert.Equal(new[] { false, true, true }, Shown(S(1, false), S(1, true, shown: false), S(2, false)));
+
+    [Fact]
+    public void Paused_app_keeps_the_row_it_had() =>
+        Assert.Equal(new[] { true, false }, Shown(S(1, false), S(1, false, shown: false)));
+
+    [Fact]
+    public void App_playing_on_two_devices_keeps_both() =>
+        Assert.Equal(new[] { true, true }, Shown(S(1, true), S(1, true)));
+}
+
+public class MirrorSourceTests
+{
+    [Fact]
+    public void Source_cannot_stay_a_target()
+    {
+        var d = new DeviceItem { IsMirrorTarget = true };
+        d.IsMirrorSource = true;
+        Assert.False(d.IsMirrorTarget);
+    }
+}
+
 public class SpeakerLayoutTests
 {
     [Fact]

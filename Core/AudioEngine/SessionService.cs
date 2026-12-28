@@ -67,11 +67,13 @@ public sealed class SessionService
                     if (_byKey.TryGetValue(key, out var existing))
                     {
                         // refresh volatile fields (skipped while the user is dragging this row's slider)
+                        existing.IsPlaying = s.State == AudioSessionState.AudioSessionStateActive;
                         existing.SetFromEngine(Math.Round(s.SimpleAudioVolume.Volume * 100), s.SimpleAudioVolume.Mute, null, devName);
                         continue;
                     }
 
                     var item = Build(s, dev, devName, key, defaultId);
+                    item.IsPlaying = s.State == AudioSessionState.AudioSessionStateActive;
                     keep = true;
                     _byKey[key] = item;
                     Sessions.Add(item);
@@ -88,6 +90,20 @@ public sealed class SessionService
             _byKey.Remove(key);
             Sessions.Remove(item);
             try { item.Control?.Dispose(); } catch { }
+        }
+        UpdateShownRows(Sessions);
+    }
+
+    /// <summary>Windows keeps an app's old session around after it moves to another device. Shows an app only where it is
+    /// playing; while it is silent, the row that was showing stays.</summary>
+    public static void UpdateShownRows(IEnumerable<SessionItem> sessions)
+    {
+        foreach (var app in sessions.Where(x => !x.IsSystemSounds).GroupBy(x => x.Pid))
+        {
+            var rows = app.ToList();
+            bool playing = rows.Any(x => x.IsPlaying);
+            var keep = playing ? null : rows.LastOrDefault(x => x.IsShown) ?? rows[^1];
+            foreach (var x in rows) x.IsShown = playing ? x.IsPlaying : x == keep;
         }
     }
 

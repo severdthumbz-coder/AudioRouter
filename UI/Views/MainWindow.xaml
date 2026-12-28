@@ -350,7 +350,7 @@
                         </TextBlock.Visibility>
                     </TextBlock>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
-                        <ItemsControl ItemsSource="{Binding Sessions}" ItemTemplate="{StaticResource SessionCard}" />
+                        <ItemsControl ItemsSource="{Binding AppSessions}" ItemTemplate="{StaticResource SessionCard}" />
                     </ScrollViewer>
                 </DockPanel>
             </TabItem>
@@ -380,7 +380,7 @@
                                 <ItemsControl ItemsSource="{Binding DeviceList}" Margin="0,6,0,12">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Grid Margin="0,2">
+                                            <Grid Margin="0,2" Visibility="{Binding IsMirrorSource, Converter={StaticResource InvB2V}, ConverterParameter=Invert}">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
@@ -1047,7 +1047,7 @@
                 <ComboBox ItemsSource="{Binding ThemeOptions}" SelectedItem="{Binding ThemeMode, Mode=TwoWay}" Width="100" />
             </StackPanel>
             <StackPanel>
-                <TextBlock Text="{Binding StatusText}" />
+                <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Margin="0,0,12,0" />
                 <TextBlock Style="{StaticResource Dim}" Text="{Binding CapabilityText}" />
             </StackPanel>
         </DockPanel>

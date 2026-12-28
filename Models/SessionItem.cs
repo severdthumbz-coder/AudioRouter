@@ -34,6 +34,14 @@ public sealed class SessionItem : ObservableObject
     public string DeviceName { get => _deviceName; set => Set(ref _deviceName, value); }
     public double Peak { get => _peak; set { if (Set(ref _peak, value)) Raise(nameof(IsMakingSound)); } }
     public bool IsMakingSound => _peak > 0.01;
+
+    /// <summary>Windows says this session's stream is running (a paused or moved-away session is not).</summary>
+    public bool IsPlaying { get; set; }
+
+    private bool _isShown = true;
+    /// <summary>False for a leftover session on a device the app has moved away from: its row is hidden.</summary>
+    public bool IsShown { get => _isShown; set => Set(ref _isShown, value); }
+
     public string PidText => IsSystemSounds ? "system" : $"PID {Pid}";
 
     public double Volume

@@ -59,6 +59,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Name of the Windows default output (tray tooltip).</summary>
     public string CurrentOutputName { get => _currentOutputName; private set => Set(ref _currentOutputName, value); }
     public ICollectionView BrowserSessions { get; }
+    /// <summary>One row per app: leftover sessions on devices it moved away from are hidden.</summary>
+    public ICollectionView AppSessions { get; }
     public ObservableCollection<AppProfile> Profiles { get; } = new();
     public ObservableCollection<ProfileExtra> ProfileExtras { get; } = new();
     public ObservableCollection<BrowserTabItem> BrowserTabs { get; } = new();
@@ -103,7 +105,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public int SelectedTab { get => _selectedTab; set { if (Set(ref _selectedTab, value)) OnTabChanged(); } }
 
     private DeviceItem? _mirrorSource;
-    public DeviceItem? MirrorSource { get => _mirrorSource; set { if (Set(ref _mirrorSource, value)) Raise(nameof(IsMirrorRunning)); } }
+    public DeviceItem? MirrorSource
+    {
+        get => _mirrorSource;
+        set
+        {
+            var old = _mirrorSource;
+            if (!Set(ref _mirrorSource, value)) return;
+            if (old != null) old.IsMirrorSource = false;
+            if (value != null) value.IsMirrorSource = true;
+            Raise(nameof(IsMirrorRunning));
+        }
+    }
 
     private int _selectedBuffer;
     public int SelectedBuffer
@@ -226,9 +239,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         CommonApps = AppLauncher.CommonApps().ToList();
         _selectedBuffer = Array.IndexOf(BufferOptions, config.BufferMs) >= 0 ? config.BufferMs : 50;
 
-        var cvs = new CollectionViewSource { Source = SessionSvc.Sessions };
-        BrowserSessions = cvs.View;
-        BrowserSessions.Filter = o => o is SessionItem { IsBrowser: true };
+        BrowserSessions = ShownSessions(x => x.IsBrowser);
+        AppSessions = ShownSessions(_ => true);
 
         foreach (var p in config.Profiles) { Profiles.Add(p); HookProfile(p); }
         Profiles.CollectionChanged += (_, _) => ScheduleSave();
@@ -519,6 +531,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     // ---- routing -------------------------------------------------------------------------------------
 
+    private ListCollectionView ShownSessions(Func<SessionItem, bool> match)
+    {
+        var view = new ListCollectionView(SessionSvc.Sessions) { Filter = o => o is SessionItem { IsShown: true } x && match(x) };
+        view.LiveFilteringProperties.Add(nameof(SessionItem.IsShown));
+        view.IsLiveFiltering = true;
+        return view;
+    }
+
     private string NameOfDevice(string id) =>
         string.IsNullOrEmpty(id) ? "System default" : DeviceList.FirstOrDefault(d => d.Id == id)?.Name ?? id;
 
@@ -541,8 +561,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (ok) VerifyRouteLater(s.Pid, s.Name, target);
     }
 
-    /// <summary>Many apps only move after they reopen their audio stream. Two seconds after a route change, say so if
-    /// the app still has no session on the new device.</summary>
+    /// <summary>Many apps only move after they reopen their audio stream, and Windows accepts but ignores an app's own
+    /// device for an output that hasn't been the default since it connected. Two seconds after a route change, say so if the app is
+    /// playing somewhere else.</summary>
     private void VerifyRouteLater(uint pid, string name, string target)
     {
         var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -554,9 +575,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 SessionSvc.Refresh();
                 string dev = string.IsNullOrEmpty(target) ? Devices.GetDefaultId() : target;
-                var mine = Sessions.Where(x => x.Pid == pid).ToList();
-                if (mine.Count > 0 && mine.All(x => x.SourceDeviceId != dev))
-                    StatusText = $"{name} is set to {NameOfDevice(target)} but is still playing on its old device. Pause and play in {name} (or restart it) to move it.";
+                var playing = Sessions.Where(x => x.Pid == pid && x.IsPlaying).ToList();
+                if (playing.Count > 0 && playing.All(x => x.SourceDeviceId != dev))
+                    StatusText = $"{name} is set to {NameOfDevice(target)} but is still playing on {playing[0].DeviceName}. Pause and play in {name} to move it. " +
+                        (target.Length == 0 ? "" : $"If it stays there, press Set default for {NameOfDevice(target)} on the Devices tab, " +
+                        "set your usual default again, then choose the output for the app once more.");
             }
             catch { }
         };
